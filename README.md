@@ -1,19 +1,29 @@
 # Ternary Bonsai 2.5 27B on Kria KV260
 
-This repository establishes a PC reference and an experimental **ARM CPU** path
-for the exact [Prism ML Ternary Bonsai 2.5 27B](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF)
-model. It uses the text-only `Q2_0` file because upstream llama.cpp supports its
-architecture and Hadamard metadata. The [source lock](sources.env) pins both the
-checkpoint and runtime, including their hashes.
+This project runs the pinned Prism ML 27B GGUF on the physical KV260 with
+a custom FPGA accelerator. Four projection engines handle Q2_0 matrix
+multiplication, with ARM running the remaining model operations. The PC
+and standalone ARM implementations also remain available as references.
+[Model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) ·
+[Source and checkpoint lock](sources.env)
 
-The physical KV260 matched the PC's first greedy token in **16 minutes 8
-seconds** on microSD. See [the board result](results/kv260.md).
+## Run the FPGA demo
 
-The board runs the model by mapping the GGUF from disk and letting Linux evict
-weight pages as needed. The KV260 has 4 GiB of physical DDR and the GGUF is
-7,673,194,848 bytes (7.15 GiB). It cannot stay resident, even if all of the DDR
-were free. The original BitNet overlay and its 2 GiB DDR reservation are not used
-by this runtime. See [the FPGA port notes](fpga.md) for the design implications.
+From the build PC with the board connected over direct Ethernet:
+
+```sh
+./runtime/weight-stream.py ubuntu@10.42.0.104 chat
+```
+
+For standalone operation using the board's microSD:
+
+```sh
+ssh -t ubuntu@10.42.0.104 'cd ~/bonsai-kv260 && ./run.sh fpga chat'
+```
+
+Use `/exit` to leave chat. Replace `chat` with `bench` for the greedy decode
+benchmark. See the [hardware build, deployment and performance limits](fpga.md)
+and [physical FPGA measurements](results/fpga.md).
 
 ## Build and run on the PC
 

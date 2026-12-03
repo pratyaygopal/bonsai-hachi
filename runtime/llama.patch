@@ -1,0 +1,54 @@
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -15,6 +15,7 @@
+ #include "ggml.h"
+ #include "common.h"
+ #include "tiled/tiled.h"
++#include "projection.h"
+ 
+ #if defined(_MSC_VER) || defined(__MINGW32__)
+ #include <malloc.h> // using malloc.h with MSC/MINGW
+@@ -1420,6 +1421,21 @@
+     }
+ 
+     ggml_barrier(params->threadpool);
++
++    // Rotations and Q8_0 quantization have already run in the ggml graph.
++    if (!params->use_ref && src0->type == GGML_TYPE_Q2_0 &&
++            ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 &&
++            ne00 > 0 && ne00 <= 17408 && ne00 % 512 == 0 &&
++            nb01 == ggml_row_size(GGML_TYPE_Q2_0, ne00)) {
++        if (ith == 0) {
++            const bool packed = src1->type == vec_dot_type;
++            bonsai_project(src0->data, ne00, ne01, packed ? src1->data : params->wdata,
++                           packed ? nb11 : ggml_row_size(vec_dot_type, ne10),
++                           ne11, dst->data, nb1);
++        }
++        ggml_barrier(params->threadpool);
++        return;
++    }
+ 
+ #if GGML_USE_LLAMAFILE
+     if (!params->use_ref && src1->type != vec_dot_type) {
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -28,6 +28,8 @@
+ 
+     list (APPEND GGML_CPU_SOURCES
+         ggml-cpu/ggml-cpu.c
++        ggml-cpu/projection.c
++        ggml-cpu/weight_source.c
+         ggml-cpu/ggml-cpu.cpp
+         ggml-cpu/repack.cpp
+         ggml-cpu/repack.h
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -2173,7 +2173,7 @@
+ 
+     load_prec_policy(ml);
+ 
+-    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
++    ml.init_mappings(false, use_mlock ? &pimpl->mlock_mmaps : nullptr);
+     pimpl->mappings.reserve(ml.mappings.size());
+ 
+     // create the backend buffers
