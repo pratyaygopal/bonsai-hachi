@@ -28,14 +28,16 @@
 #define REG_STRIDE 65536
 #define OUTPUT_OFFSET 32768
 static volatile uint32_t *regs;
+static bool trit_engine;
 static unsigned char *ddr;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static size_t next_cache = CACHE_START;
-static uint64_t calls, jobs, staged, reused;
+static uint64_t calls, jobs, staged, reused, packed_calls;
 struct region {
     unsigned major, minor;
     uint64_t ino, offset;
     size_t bytes, base;
+    bool packed;
 };
 static struct region cached[512];
 static unsigned count;
@@ -50,8 +52,8 @@ static void require(bool ok, const char *why) {
 static void stats(void) {
     fprintf(stderr,
             "Bonsai FPGA projections=%" PRIu64 " launches=%" PRIu64 " staged_bytes=%" PRIu64
-            " cache_hit_bytes=%" PRIu64 "\n",
-            calls, jobs, staged, reused);
+            " cache_hit_bytes=%" PRIu64 " packed_projections=%" PRIu64 "\n",
+            calls, jobs, staged, reused, packed_calls);
 }
 
 static void init(void) {
@@ -80,7 +82,8 @@ static void init(void) {
         if (n < 1)
             continue;
         name[n] = 0;
-        if (strcmp(name, "bonsai-projection\n"))
+        trit_engine = strcmp(name, "bonsai-trit\n") == 0;
+        if (!trit_engine && strcmp(name, "bonsai-projection\n"))
             continue;
         unsigned id;
         require(sscanf(names.gl_pathv[i], "/sys/class/uio/uio%u/name", &id) == 1, "invalid UIO path");
@@ -90,7 +93,7 @@ static void init(void) {
     }
     globfree(&names);
     require(uio >= 0 && flock(uio, LOCK_EX | LOCK_NB) == 0,
-            "load bonsai-projection and acquire exclusive UIO access");
+            "load a Bonsai overlay and acquire exclusive UIO access");
     regs = mmap(NULL, ENGINES * REG_STRIDE, PROT_READ | PROT_WRITE, MAP_SHARED, uio, 0);
     require(regs != MAP_FAILED, "map four-engine control aperture");
     fd = open("/dev/mem", O_RDWR | O_SYNC);
@@ -138,16 +141,14 @@ static bool backing(const void *ptr, size_t bytes, struct region *key) {
     return found;
 }
 
-static size_t weights_location(const void *weights, size_t bytes, bool *hit, struct region *source) {
-    struct region key = {0};
+static size_t weights_location(struct region key, size_t bytes, bool *hit) {
     *hit = false;
-    if (!backing(weights, bytes, &key))
+    if (!key.ino)
         return TILE_START;
-    *source = key;
     for (unsigned i = 0; i < count; ++i) {
         struct region *c = &cached[i];
         if (c->major == key.major && c->minor == key.minor && c->ino == key.ino &&
-            c->offset == key.offset && c->bytes == bytes) {
+            c->offset == key.offset && c->bytes == key.bytes && c->packed == key.packed) {
             *hit = true;
             reused += bytes;
             return c->base;
@@ -195,9 +196,9 @@ static double now(void) {
     return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
-static void launch(size_t offset, unsigned groups, unsigned rows, float *out) {
+static void launch(size_t offset, unsigned groups, unsigned rows, bool compact, float *out) {
     unsigned active = rows < ENGINES ? rows : ENGINES;
-    size_t row_bytes = groups * 18;
+    size_t row_bytes = groups * (compact ? 15 : 18);
     for (unsigned e = 0; e < active; ++e) {
         unsigned first = rows * e / active;
         unsigned end = rows * (e + 1) / active;
@@ -207,6 +208,7 @@ static void launch(size_t offset, unsigned groups, unsigned rows, float *out) {
         control[0x30 / 4] = OUTPUT_OFFSET / 16 + first;
         control[0x38 / 4] = groups;
         control[0x40 / 4] = end - first;
+        if (trit_engine) control[0x48 / 4] = compact;
         __sync_synchronize();
         control[0] = 1;
     }
@@ -226,7 +228,7 @@ static void launch(size_t offset, unsigned groups, unsigned rows, float *out) {
     jobs += active;
 }
 
-void bonsai_project(const void *weights, unsigned width, unsigned rows, const void *q8, size_t x_stride,
+bool bonsai_project(const void *weights, unsigned width, unsigned rows, const void *q8, size_t x_stride,
                     unsigned columns, float *out, size_t dst_stride) {
     require(width && width <= 17408 && width % 512 == 0 && rows && columns,
             "unsupported projection dimensions");
@@ -234,18 +236,23 @@ void bonsai_project(const void *weights, unsigned width, unsigned rows, const vo
     if (!regs)
         init();
     unsigned groups = width / 64;
-    size_t row_bytes = groups * 18;
-    bool hit;
+    size_t native_row = groups * 18;
     struct region source = {0};
-    size_t base = weights_location(weights, row_bytes * rows, &hit, &source);
+    if (!backing(weights, native_row * rows, &source)) source.ino = 0;
+    bool served = weight_source_matches(source.major, source.minor, source.ino);
+    bool compact = trit_engine && groups % 16 == 0 && served && weight_source_compact();
+    source.packed = compact;
+    size_t row_bytes = compact ? groups * 15 : native_row;
+    bool hit;
+    size_t base = weights_location(source, row_bytes * rows, &hit);
     for (unsigned r = 0; r < rows; r += ROW_TILE) {
         unsigned nr = rows - r < ROW_TILE ? rows - r : ROW_TILE;
         size_t offset = base + (base == TILE_START ? 0 : r * row_bytes);
         if (!hit) {
-            const unsigned char *src = (const unsigned char *)weights + r * row_bytes;
+            const unsigned char *src = (const unsigned char *)weights + r * native_row;
             volatile uint64_t *dst = (volatile uint64_t *)(ddr + offset);
-            if (weight_source_matches(source.major, source.minor, source.ino)) {
-                weight_source_read(source.offset + r * row_bytes, dst, nr * row_bytes);
+            if (served && (compact || weight_source_network())) {
+                weight_source_read(source.offset + r * native_row, dst, nr * native_row, compact);
             } else {
                 for (size_t i = 0; i < nr * row_bytes / 8; ++i) {
                     uint64_t value;
@@ -257,9 +264,11 @@ void bonsai_project(const void *weights, unsigned width, unsigned rows, const vo
         }
         for (unsigned c = 0; c < columns; ++c) {
             activation((const unsigned char *)q8 + c * x_stride, groups);
-            launch(offset, groups, nr, (float *)((char *)out + c * dst_stride) + r);
+            launch(offset, groups, nr, compact, (float *)((char *)out + c * dst_stride) + r);
         }
     }
     ++calls;
+    if (compact) ++packed_calls;
     pthread_mutex_unlock(&mutex);
+    return compact;
 }

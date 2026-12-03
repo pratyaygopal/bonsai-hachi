@@ -7,14 +7,25 @@ and standalone ARM implementations also remain available as references.
 [Model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) ·
 [Source and checkpoint lock](sources.env)
 
-On the physical board the fastest measured configuration generated
+The previous native Q2_0 overlay generated
 `Paris.` then EOS, averaging **48.74 seconds per decode step** with weights
 served over the direct Ethernet link. The resident BitNet baseline is
-9.499 tokens/s. The 27B checkpoint exceeds the KV260's DDR capacity.
+9.499 tokens/s. The new `bonsai-trit` overlay hardcodes a lossless ternary
+decoder for this checkpoint. Replaying a warm decode's weight requests on
+the KV260 reduced average Ethernet transfer time from **43.74 s to 33.49 s**.
+The new overlay's full-model decode speed is pending. See the
+[packed build and transfer measurements](results/packed.md).
 
 ## Run the FPGA demo
 
-Run this from the repository on the build PC with the board connected over direct Ethernet.
+If the packed build was staged, exit any active FPGA chat using `/exit`,
+then activate the new firmware from the build PC.
+
+```sh
+ssh -t ubuntu@10.42.0.104 'cd ~/bonsai-kv260 && sudo ./hardware/activate.sh'
+```
+
+Launch chat from the repository on the build PC with the board connected over direct Ethernet.
 
 ```sh
 ./runtime/weight-stream.py ubuntu@10.42.0.104 chat

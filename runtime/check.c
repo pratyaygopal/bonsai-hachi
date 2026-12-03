@@ -21,9 +21,13 @@ static double seconds(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        fprintf(stderr, "usage: check pinned-model.gguf\n");
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "usage: check pinned-model.gguf [bonsai-trit-v1.bin]\n");
         return 2;
+    }
+    if (argc == 3) {
+        if (setenv("BONSAI_LOCAL_GGUF", argv[1], 1) || setenv("BONSAI_PACKED_FILE", argv[2], 1))
+            return 1;
     }
     int fd = open(argv[1], O_RDONLY);
     struct stat st;
@@ -70,7 +74,11 @@ int main(int argc, char **argv) {
         double reference = seconds() - start;
         for (int run = 0; run < 2; ++run) {
             start = seconds();
-            bonsai_project(w, width, rows, q8, xbytes, columns, got, rows * sizeof(float));
+            bool packed = bonsai_project(w, width, rows, q8, xbytes, columns, got, rows * sizeof(float));
+            if (packed != (argc == 3)) {
+                fprintf(stderr, "%s: FPGA used the wrong weight encoding\n", cases[t].name);
+                return 1;
+            }
             double elapsed = seconds() - start, max_abs = 0;
             for (unsigned i = 0; i < rows * columns; ++i) {
                 double error = fabs((double)got[i] - ref[i]);

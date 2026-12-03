@@ -2,8 +2,11 @@
 
 The programmable logic implements Q2_0 × Q8_0 matrix–vector products used by
 the pinned Ternary Bonsai 2.5 27B checkpoint. Four independent projection
-engines read high DDR over HP0–HP3. Each engine decodes the original 18-byte
-blocks into 64 weight codes, computes two 32-lane signed integer dot products,
+engines read high DDR over HP0–HP3. Each engine accepts native 18-byte GGUF
+blocks and 15-byte packed blocks. The packed format stores the original two
+scale bytes and 13 bytes of base-3 digits. A 243-entry decoding table maps
+each valid byte to its five two-bit weight codes. The last byte contains four
+digits. Each engine computes two 32-lane signed integer dot products,
 applies the two activation scales and the FP16 weight scale, and accumulates
 FP32 row outputs. The four engines split output rows. Prompt tokens reuse the
 same weight tile. The implementation supports all three input widths in this
@@ -26,14 +29,12 @@ failed hardware launch ends the run.
 
 The GGUF has 7,557,120,000 Q2_0 bytes. Its input embedding accounts for
 357,580,800 bytes and consumes only selected rows. The remaining
-**7,199,539,200 bytes** are dense projection weights used in a regular decode
-step. A BitNet-rate target of 9.499 tokens/s therefore calls for **68.39 GB/s**
-of packed projection weights for single-stream autoregressive generation.
-This excludes activation traffic and all F32 tensors. The K26's 64-bit,
-2,400 Mb/s DDR4 interface peaks at 19.2 GB/s across all ports combined.
-Even an idealized fully resident Q2_0 projection pass at that peak gives
-2.67 tokens/s. The K26 has 4 GiB of DDR and also needs memory for Linux,
-activations and recurrent state. [AMD K26 data sheet](https://docs.amd.com/r/en-US/ds987-k26-som/Functional-Overview-and-Block-Diagram)
+**7,199,539,200 bytes** are dense projection weights. Their lossless FPGA
+encoding takes **5,999,616,000 bytes**. Reading that payload for each regular
+single-stream decode step at 9.499 tokens/s would require **56.99 GB/s**
+before activation or F32 traffic. The K26's 64-bit, 2,400 Mb/s DDR4 interface
+peaks at 19.2 GB/s across all four ports combined, and the SOM has 4 GiB of
+physical DDR. [AMD K26 data sheet](https://docs.amd.com/r/en-US/ds987-k26-som/Functional-Overview-and-Block-Diagram)
 
 The driver stages packed weight tiles into the existing 2 GiB reserved
 region at 0x800000000. It keeps immutable file-backed matrices in the region
@@ -45,8 +46,8 @@ Standalone runs read weights from the board's microSD. The PC weight server
 can instead send Q2_0 blocks over the direct Ethernet cable. The board retains
 the GGUF for its metadata and other tensors. The PC verifies the locked file,
 connects to the board on the direct IPv4 link and exchanges a temporary
-session token. It serves only byte ranges of the open GGUF
-and exits when the remote run ends. Use this mode on the direct board link.
+session token. It serves packed ranges to the new overlay and native GGUF
+ranges to older clients, then exits when the remote run ends. Use this mode on the direct board link.
 The KV260 runs inference in both modes.
 
 ## Rebuild and install
@@ -60,13 +61,24 @@ reservation. The board used here already has that reservation.
 ./build.sh kv260
 ./build.sh fpga
 ./hardware/build.sh
+./runtime/pack-weights.py
 ./runtime/build-check.sh
 ./deploy.sh ubuntu@BOARD_IP
 ./hardware/deploy.sh ubuntu@BOARD_IP
 ```
 
-The final command verifies artifacts, switches the active FPGA slot and
-checks the UIO device. After a reboot, use `sudo ./hardware/activate.sh`
+Packing uses NumPy and the pinned source tree’s `gguf-py` package. The PC
+output occupies 6.39 GB of logical file space including gaps for tensors that
+the accelerator skips. The streamer can also prepare it on first launch.
+
+For faster standalone operation, install the same file on the microSD using
+`./runtime/deploy-packed.sh ubuntu@BOARD_IP`. It verifies SHA-256 before
+publishing the file. The original GGUF supplies all other model data.
+`BONSAI_NATIVE_WEIGHTS=1` selects the original projection format for comparison.
+
+The hardware deploy command verifies artifacts, switches the active FPGA slot and
+checks the UIO device. Use `hardware/deploy.sh --stage ubuntu@BOARD_IP` to
+copy the build while another session uses the FPGA. After a reboot, use `sudo ./hardware/activate.sh`
 from the board's `~/bonsai-kv260` directory. To return to BitNet, run
 `sudo xmutil unloadapp && sudo xmutil loadapp bitnet-control` on the board,
 then use its existing chat launcher.
@@ -75,13 +87,13 @@ then use its existing chat launcher.
 
 ```sh
 cd ~/bonsai-kv260
-sudo ./build/pl/check assets/*.gguf
+sudo ./build/pl/check assets/*.gguf assets/bonsai-trit-v1.bin
 ./run.sh fpga probe
 ./run.sh fpga bench
 ./run.sh fpga chat
 ```
 
-The check compares FPGA rows against the independently built upstream ARM
+Omit the packed-file argument to test native rows. The check compares FPGA rows against the independently built upstream ARM
 Q2_0 kernel, with two activation columns and a partial tile at every width.
 The benchmark asks for four greedy tokens and allows the model to stop at
 EOS. llama.cpp reports prompt evaluation separately from decode.

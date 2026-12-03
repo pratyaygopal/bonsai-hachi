@@ -21,6 +21,9 @@ case $target in
             runner=(sudo systemd-run --quiet --scope -p MemoryMax=1050M -p MemorySwapMax=0)
             if [[ -n ${BONSAI_WEIGHT_SOURCE:-} ]]; then
                 runner+=(env "BONSAI_WEIGHT_SOURCE=$BONSAI_WEIGHT_SOURCE" "BONSAI_LOCAL_GGUF=$PWD/assets/$MODEL_LOCAL")
+            elif [[ -n ${TRIT_FILE:-} && -f assets/$TRIT_FILE && ${BONSAI_NATIVE_WEIGHTS:-0} != 1 ]]; then
+                [[ $(stat -c %s "assets/$TRIT_FILE") == "$TRIT_BYTES" ]] || { echo "Incomplete packed file" >&2; exit 1; }
+                runner+=(env "BONSAI_PACKED_FILE=$PWD/assets/$TRIT_FILE" "BONSAI_LOCAL_GGUF=$PWD/assets/$MODEL_LOCAL")
             fi
         else
             runner=(systemd-run --user --scope -p MemoryMax=1050M -p MemorySwapMax=0)
