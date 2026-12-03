@@ -42,3 +42,29 @@ the same first token from microSD. Five-token prompt evaluation took
 580.975 s. That test was stopped during the following step to install the
 four-engine overlay. The historical standalone ARM CPU run is recorded in
 [the CPU measurements](kv260.md).
+
+The four-engine overlay generated ` Paris.` followed by EOS over the direct
+Ethernet weight stream. All 401 Q2_0 projections ran on the FPGA for each of
+the three model evaluations. Across prefill and the two autoregressive steps,
+the driver reported 1,203 projection operations and 34,588 engine launches.
+The host sent 17,372,528,640 bytes, matching the driver's staged-byte counter.
+Resident weights supplied another 4,226,088,960 bytes. After prefill, each
+decode step therefore reused 2,113,044,480 bytes from the FPGA's DDR cache
+and fetched 5,086,494,720 bytes over the cable.
+
+With four ARM threads and four FPGA engines, the five-token prompt took
+178.108 s. Two decode steps took 237.778 s combined, giving **118.89 s/token
+(0.00841 tokens/s)**. Both generated text and EOS matched the PC. The BitNet
+baseline on the same physical board was 9.499 tokens/s with its resident
+model.
+
+With **one ARM worker** and all four FPGA engines enabled, the five-token
+prompt took **86.023 s**. The two decode steps took **97.481 s**, averaging
+**48.74 s/token (0.02052 tokens/s)**. The text, hardware launch count,
+cache-hit bytes and Ethernet payload matched the four-worker run. The FPGA
+launcher defaults to one ARM worker. Extra ggml workers normally spin at
+the projection barrier while the board is receiving weights.
+
+At the measured cache occupancy, the 1 Gb/s link needs at least 40.69 s
+to deliver the 5.086 GB per decode step, even with zero protocol overhead.
+The two-step rate applies to this prompt, checkpoint, cache and board.

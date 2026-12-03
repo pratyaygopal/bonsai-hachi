@@ -52,3 +52,21 @@
      pimpl->mappings.reserve(ml.mappings.size());
  
      // create the backend buffers
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1595,6 +1595,15 @@
+     if (llama_n_rs_seq(ctx) > 0) {
+         COM_TRC("%s", "the context supports bounded partial sequence removal\n");
+         return COMMON_CONTEXT_SEQ_RM_TYPE_RS;
++    }
++
++    // The pinned dense Qwen3.5 hybrid keeps recurrent state. With no rollback
++    // snapshots its populated recurrent cells reject partial sequence removal.
++    // Use the conservative full-reset mode without reading 7.2 GB for a probe.
++    char arch[32] = {};
++    if (llama_model_meta_val_str(llama_get_model(ctx), "general.architecture", arch, sizeof arch) == 6 &&
++            strcmp(arch, "qwen35") == 0) {
++        return COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
+     }
+ 
+     common_context_seq_rm_type res = COMMON_CONTEXT_SEQ_RM_TYPE_PART;

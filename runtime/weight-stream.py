@@ -76,6 +76,9 @@ def main():
 
 
 def run(ssh, board, mode):
+    threads = int(os.environ.get("BONSAI_THREADS", "1"))
+    if not 1 <= threads <= 4:
+        raise ValueError("BONSAI_THREADS must be between 1 and 4")
     max_tokens = int(os.environ.get("BONSAI_MAX_TOKENS", "8"))
     if max_tokens < 1:
         raise ValueError("BONSAI_MAX_TOKENS must be positive")
@@ -98,7 +101,8 @@ def run(ssh, board, mode):
         worker.start()
         try:
             print(f"Serving verified weights from {lip} to {bip}. Inference runs on the KV260.", flush=True)
-            cmd = f'cd ~/bonsai-kv260 && BONSAI_WEIGHT_SOURCE={shlex.quote(path)} BONSAI_MAX_TOKENS={max_tokens} ./run.sh fpga {mode}'
+            cmd = (f'cd ~/bonsai-kv260 && BONSAI_WEIGHT_SOURCE={shlex.quote(path)} '
+                   f'BONSAI_THREADS={threads} BONSAI_MAX_TOKENS={max_tokens} ./run.sh fpga {mode}')
             return subprocess.call([*ssh, "-t", board, cmd])
         finally:
             stopping.set()
