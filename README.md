@@ -6,6 +6,9 @@ model. It uses the text-only `Q2_0` file because upstream llama.cpp supports its
 architecture and Hadamard metadata. The [source lock](sources.env) pins both the
 checkpoint and runtime, including their hashes.
 
+The physical KV260 matched the PC's first greedy token in **16 minutes 8
+seconds** on microSD. See [the board result](results/kv260.md).
+
 The board runs the model by mapping the GGUF from disk and letting Linux evict
 weight pages as needed. The KV260 has 4 GiB of physical DDR and the GGUF is
 7,673,194,848 bytes (7.15 GiB). It cannot stay resident, even if all of the DDR
@@ -26,6 +29,7 @@ BONSAI_MAX_TOKENS=64 ./run.sh host chat
 The probe greedily completes `The capital of France is` by one token. The
 reference output is ` Paris`. The chat mode uses the GGUF's embedded template
 and requests responses without a reasoning trace. Use `/exit` or Ctrl-D to exit.
+See [the verified PC results](results/host.md).
 
 ## Build and run on KV260
 
