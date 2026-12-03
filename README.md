@@ -14,13 +14,13 @@ served over the direct Ethernet link. The resident BitNet baseline is
 
 ## Run the FPGA demo
 
-From the build PC with the board connected over direct Ethernet:
+Run this from the repository on the build PC with the board connected over direct Ethernet.
 
 ```sh
 ./runtime/weight-stream.py ubuntu@10.42.0.104 chat
 ```
 
-For standalone operation using the board's microSD:
+To use the board's microSD as the weight source, connect over SSH.
 
 ```sh
 ssh -t ubuntu@10.42.0.104 'cd ~/bonsai-kv260 && ./run.sh fpga chat'
@@ -46,7 +46,7 @@ reference output is ` Paris`. The chat mode uses the GGUF's embedded template
 and requests responses without a reasoning trace. Use `/exit` or Ctrl-D to exit.
 See [the verified PC results](results/host.md).
 
-## Build and run on KV260
+## ARM CPU reference on the KV260
 
 From the PC, cross-compile using the Vivado/Vitis 2026.1 AArch64 Linux toolchain,
 or set `CROSS_COMPILE` to a compatible `aarch64-linux-gnu-` prefix. The target is

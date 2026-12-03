@@ -15,7 +15,9 @@ activation quantization, embeddings, the 48 gated delta-net blocks' recurrent
 operations, the 16 full-attention blocks' attention operations, normalization
 and sampling. The chat runtime uses full sequence resets for this Qwen3.5
 hybrid when recurrent rollback snapshots are disabled. This avoids an
-upstream two-token capability probe on each chat startup. The runtime submits
+upstream two-token capability probe on each chat startup. The FPGA chat launcher
+disables intermediate prompt checkpoints so short prompts fit in one model
+pass. Revising an earlier turn can require replaying its history. The runtime submits
 the dense Q2_0 projections in these blocks and the vocabulary projection to
 the FPGA. Device access is exclusive. A
 failed hardware launch ends the run.

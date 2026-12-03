@@ -68,3 +68,15 @@ the projection barrier while the board is receiving weights.
 At the measured cache occupancy, the 1 Gb/s link needs at least 40.69 s
 to deliver the 5.086 GB per decode step, even with zero protocol overhead.
 The two-step rate applies to this prompt, checkpoint, cache and board.
+
+## Terminal chat
+
+The physical KV260 answered `4` to `What is 2 + 2? Answer with just the
+number.` in both standalone microSD mode and PC-served weight mode, using
+one output token and the embedded chat template. The PC reference also
+answered `4`. Both board sessions exited normally via `/exit`.
+
+With upstream prompt checkpointing, the verified microSD run performed
+798 projections and staged 11,853,250,560 bytes. The final launcher disables
+intermediate prompt checkpoints. Its verified Ethernet chat run completed
+the same turn with 401 projections and one 7,199,539,200-byte transfer.
