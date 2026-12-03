@@ -1,33 +1,91 @@
-# FPGA port notes
+# Bonsai FPGA accelerator on Kria KV260
 
-The [KV260](https://docs.amd.com/r/en-US/ds986-kv260-starter-kit/Product-Details)
-has 4 GiB of physical DDR. The current BitNet design assumes its entire model,
-KV cache, and scratch area fit inside one 2 GiB reserved DDR region. The smallest
-[published Bonsai 2.5 27B file](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/tree/main)
-is about 5.99 GB by file size, before activation and attention storage. Changing
-the board clock or re-encoding that file into BitNet's radix-3 layout does not
-solve the capacity problem.
+The programmable logic implements Q2_0 × Q8_0 matrix–vector products used by
+the pinned Ternary Bonsai 2.5 27B checkpoint. Four independent projection
+engines read high DDR over HP0–HP3. Each engine decodes the original 18-byte
+blocks into 64 weight codes, computes two 32-lane signed integer dot products,
+applies the two activation scales and the FP16 weight scale, and accumulates
+FP32 row outputs. The four engines split output rows. Prompt tokens reuse the
+same weight tile. The implementation supports all three input widths in this
+GGUF (5,120, 6,144 and 17,408). Floating-point reduction order differs from
+the ARM implementation.
 
-The pinned GGUF reports `qwen35`, 64 blocks, hidden size 5,120, FFN size 17,408,
-24 query heads and four KV heads. It uses full attention every fourth layer
-and gated delta-net state in the other 48. The 851 tensors contain 7,557,120,000
-bytes of `Q2_0` data and 104,953,856 bytes of F32 data. It has distinct input
-embedding and output weight tensors. Prism's metadata describes an explicitly
-signed, normalized Walsh–Hadamard rotation over 1,024 input lanes and separate
-inverse-rotated embedding weights.
+The ARM cores execute the signed 1,024-wide Walsh–Hadamard transforms,
+activation quantization, embeddings, the 48 gated delta-net blocks' recurrent
+operations, the 16 full-attention blocks' attention operations, normalization
+and sampling. The runtime submits the dense Q2_0 projections in these blocks
+and the vocabulary projection to the FPGA. Device access is exclusive. A
+failed hardware launch ends the run.
 
-An FPGA implementation would need a weight source beyond on-board DDR. It
-would also need a new scheduler for recurrent and full attention, and a
-projection path that applies the rotation and group scales. First verify
-one rotated projection against the pinned runtime using actual model tensors.
-Then measure sustained transfer to the FPGA while double buffering weight
-tiles. Only after measuring transfer is it useful to compare the projection
-speedup with the total cost of reading weights on every decode step.
+## Weights and throughput
 
-For example, even an ideal 1 Gb/s external Ethernet link carries at most
-125 MB/s before protocol overhead. Streaming one 5.99 GB checkpoint pass at
-that rate takes about 48 seconds. This is an illustration assuming a full
-pass over the file at each step. Caching some weights on the board reduces
-external traffic, while compute, protocol overhead, and memory contention add
-to it. That tradeoff favors a larger DDR target for fully resident interactive
-27B inference.
+The GGUF has 7,557,120,000 Q2_0 bytes. Its input embedding accounts for
+357,580,800 bytes and consumes only selected rows. The remaining
+**7,199,539,200 bytes** are dense projection weights used in a regular decode
+step. A BitNet-rate target of 9.499 tokens/s therefore calls for **68.39 GB/s**
+of packed projection weights for single-stream autoregressive generation.
+This excludes activation traffic and all F32 tensors. The K26's 64-bit,
+2,400 Mb/s DDR4 interface peaks at 19.2 GB/s across all ports combined.
+Even an idealized fully resident Q2_0 projection pass at that peak gives
+2.67 tokens/s. The K26 has 4 GiB of DDR and also needs memory for Linux,
+activations and recurrent state. [AMD K26 data sheet](https://docs.amd.com/r/en-US/ds987-k26-som/Functional-Overview-and-Block-Diagram)
+
+The driver stages packed weight tiles into the existing 2 GiB reserved
+region at 0x800000000. It keeps immutable file-backed matrices in the region
+until the cache is full. Remaining matrices are streamed through a scratch
+tile. Cached entries live for one process. Starting Bonsai invalidates
+BitNet's volatile DDR identity so its next launch reloads its own weights.
+
+Standalone runs read weights from the board's microSD. The PC weight server
+can instead send Q2_0 blocks over the direct Ethernet cable. The board retains
+the GGUF for its metadata and other tensors. The PC verifies the locked file,
+connects to the board on the direct IPv4 link and exchanges a temporary
+session token. It serves only byte ranges of the open GGUF
+and exits when the remote run ends. Use this mode on the direct board link.
+The KV260 runs inference in both modes.
+
+## Rebuild and install
+
+On the build PC, use the pinned checkpoint, Vivado and Vitis 2026.1, the
+AArch64 Linux toolchain and a KV260 configured with the BitNet 2 GiB no-map
+reservation. The board used here already has that reservation.
+
+```sh
+./fetch.sh
+./build.sh kv260
+./build.sh fpga
+./hardware/build.sh
+./runtime/build-check.sh
+./deploy.sh ubuntu@BOARD_IP
+./hardware/deploy.sh ubuntu@BOARD_IP
+```
+
+The final command verifies artifacts, switches the active FPGA slot and
+checks the UIO device. After a reboot, use `sudo ./hardware/activate.sh`
+from the board's `~/bonsai-kv260` directory. To return to BitNet, run
+`sudo xmutil unloadapp && sudo xmutil loadapp bitnet-control` on the board,
+then use its existing chat launcher.
+
+## Run on the board
+
+```sh
+cd ~/bonsai-kv260
+sudo ./build/pl/check assets/*.gguf
+./run.sh fpga probe
+./run.sh fpga bench
+./run.sh fpga chat
+```
+
+The check compares FPGA rows against the independently built upstream ARM
+Q2_0 kernel, with two activation columns and a partial tile at every width.
+The benchmark asks for four greedy tokens and allows the model to stop at
+EOS. llama.cpp reports prompt evaluation separately from decode.
+
+To use the PC as the weight source, run the following **on the PC**. This
+uses Python 3.11 or newer, OpenSSH and the existing board install. The
+environment variable `BONSAI_SSH_CONFIG` can select a specific SSH config.
+
+```sh
+./runtime/weight-stream.py ubuntu@BOARD_IP bench
+./runtime/weight-stream.py ubuntu@BOARD_IP chat
+```

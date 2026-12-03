@@ -9,19 +9,28 @@ runner=()
 threads=${BONSAI_THREADS:-4}
 case $target in
     host) ;;
-    kv260)
+    kv260|fpga)
         [[ $(uname -m) == aarch64 ]] || { echo 'Run the kv260 target on the board.' >&2; exit 2; }
         # File-backed weights are evictable. Cap the whole process, including
         # cached model pages, to leave memory for the existing board services.
-        runner=(systemd-run --user --scope -p MemoryMax=1050M -p MemorySwapMax=0)
+        if [[ $target == fpga ]]; then
+            runner=(sudo systemd-run --quiet --scope -p MemoryMax=1050M -p MemorySwapMax=0)
+            if [[ -n ${BONSAI_WEIGHT_SOURCE:-} ]]; then
+                runner+=(env "BONSAI_WEIGHT_SOURCE=$BONSAI_WEIGHT_SOURCE" "BONSAI_LOCAL_GGUF=$PWD/assets/$MODEL_LOCAL")
+            fi
+        else
+            runner=(systemd-run --user --scope -p MemoryMax=1050M -p MemorySwapMax=0)
+        fi
         ;;
-    *) echo 'Usage: ./run.sh [host|kv260] [probe|chat]' >&2; exit 2 ;;
+    *) echo 'Usage: ./run.sh [host|kv260|fpga] [probe|bench|chat]' >&2; exit 2 ;;
 esac
 
 case $mode in
-    probe)
+    probe|bench)
         tool=llama-completion
-        args=(--no-conversation --no-display-prompt --ctx-size 128 --n-predict 1
+        predictions=1
+        if [[ $mode == bench ]]; then predictions=4; fi
+        args=(--no-conversation --no-display-prompt --ctx-size 128 --n-predict "$predictions"
             --temp 0 --seed 1 --prompt 'The capital of France is')
         ;;
     chat)
@@ -29,7 +38,7 @@ case $mode in
         args=(--simple-io --reasoning off
             --ctx-size 256 --n-predict "${BONSAI_MAX_TOKENS:-8}")
         ;;
-    *) echo 'Usage: ./run.sh [host|kv260] [probe|chat]' >&2; exit 2 ;;
+    *) echo 'Usage: ./run.sh [host|kv260|fpga] [probe|bench|chat]' >&2; exit 2 ;;
 esac
 
 binary="build/$target/bin/$tool"
