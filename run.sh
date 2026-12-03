@@ -6,6 +6,7 @@ source sources.env
 target=${1:-host}
 mode=${2:-probe}
 runner=()
+gpu_layers=(--gpu-layers 0)
 threads=${BONSAI_THREADS:-4}
 case $target in
     host) ;;
@@ -14,6 +15,9 @@ case $target in
         # File-backed weights are evictable. Cap the whole process, including
         # cached model pages, to leave memory for the existing board services.
         if [[ $target == fpga ]]; then
+            # Extra ggml workers spin at the projection barrier during weight I/O.
+            threads=${BONSAI_THREADS:-1}
+            gpu_layers=()
             runner=(sudo systemd-run --quiet --scope -p MemoryMax=1050M -p MemorySwapMax=0)
             if [[ -n ${BONSAI_WEIGHT_SOURCE:-} ]]; then
                 runner+=(env "BONSAI_WEIGHT_SOURCE=$BONSAI_WEIGHT_SOURCE" "BONSAI_LOCAL_GGUF=$PWD/assets/$MODEL_LOCAL")
@@ -50,5 +54,5 @@ model="assets/$MODEL_LOCAL"
 }
 
 exec "${runner[@]}" "$binary" --model "$model" --load-mode mmap \
-    --fit off --gpu-layers 0 --no-repack --no-warmup --threads "$threads" \
+    --fit off "${gpu_layers[@]}" --no-repack --no-warmup --threads "$threads" \
     --batch-size 32 --ubatch-size 32 "${args[@]}"

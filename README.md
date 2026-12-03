@@ -7,6 +7,11 @@ and standalone ARM implementations also remain available as references.
 [Model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) ·
 [Source and checkpoint lock](sources.env)
 
+On the physical board the fastest measured configuration generated
+`Paris.` then EOS, averaging **48.74 seconds per decode step** with weights
+served over the direct Ethernet link. The resident BitNet baseline is
+9.499 tokens/s. The 27B checkpoint exceeds the KV260's DDR capacity.
+
 ## Run the FPGA demo
 
 From the build PC with the board connected over direct Ethernet:
