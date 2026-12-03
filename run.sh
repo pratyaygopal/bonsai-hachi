@@ -41,6 +41,11 @@ case $mode in
         tool=llama-cli
         args=(--simple-io --reasoning off
             --ctx-size 256 --n-predict "${BONSAI_MAX_TOKENS:-8}")
+        if [[ $target == fpga ]]; then
+            # Taking a recurrent-state checkpoint splits even a short prompt
+            # into multiple model evaluations, each streaming gigabytes.
+            args+=(--ctx-checkpoints 0)
+        fi
         ;;
     *) echo 'Usage: ./run.sh [host|kv260|fpga] [probe|bench|chat]' >&2; exit 2 ;;
 esac
