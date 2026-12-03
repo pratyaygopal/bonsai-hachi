@@ -4,6 +4,8 @@
 #include "weight_source.h"
 #include <arpa/inet.h>
 #include <endian.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,6 +17,8 @@
 
 static int sockfd = -1;
 static struct stat model;
+static int packed_fd = -1;
+static int wire_packed;
 
 static void checked(int good, const char *operation) {
     if (!good) {
@@ -35,16 +39,24 @@ static void transmit(const void *buf, size_t n) {
 
 void weight_source_init(void) {
     const char *config = getenv("BONSAI_WEIGHT_SOURCE");
-    if (!config || !*config)
+    const char *local_packed = getenv("BONSAI_PACKED_FILE");
+    if (!config && !local_packed)
         return;
     const char *path = getenv("BONSAI_LOCAL_GGUF");
     checked(path && !stat(path, &model), "identify local GGUF");
+    if (!config) {
+        packed_fd = open(local_packed, O_RDONLY);
+        checked(packed_fd >= 0, "open packed weight file");
+        return;
+    }
     FILE *f = fopen(config, "r");
     char local[64], address[64], key[65];
     unsigned port;
     checked(f && fscanf(f, "%63s %63s %u %64s", local, address, &port, key) == 4 && port <= 65535 &&
                 strlen(key) == 64,
             "read connection config");
+    char format[16];
+    wire_packed = fscanf(f, "%15s", format) == 1 && strcmp(format, "trit-v1") == 0;
     fclose(f);
     unsigned char token[32];
     for (int i = 0; i < 32; ++i) {
@@ -78,28 +90,52 @@ void weight_source_init(void) {
 }
 
 int weight_source_matches(unsigned major_id, unsigned minor_id, uint64_t inode) {
-    return sockfd >= 0 && major_id == major(model.st_dev) && minor_id == minor(model.st_dev) &&
+    return (sockfd >= 0 || packed_fd >= 0) && major_id == major(model.st_dev) && minor_id == minor(model.st_dev) &&
            inode == model.st_ino;
 }
 
-void weight_source_read(uint64_t offset, volatile uint64_t *dst, size_t bytes) {
-    unsigned char header[12];
-    uint64_t off = htobe64(offset);
-    uint32_t len = htonl(bytes);
-    memcpy(header, &off, 8);
-    memcpy(header + 8, &len, 4);
-    transmit(header, sizeof header);
+int weight_source_network(void) {
+    return sockfd >= 0;
+}
+
+int weight_source_compact(void) {
+    return wire_packed || packed_fd >= 0;
+}
+
+void weight_source_read(uint64_t offset, volatile uint64_t *dst, size_t bytes, int packed) {
+    // Requests use GGUF offsets/lengths in native bytes. Bit 31 requests
+    // the lossless 15-byte representation. V1 clients always request raw.
+    size_t remaining = bytes;
+    if (packed) {
+        checked(bytes % 18 == 0, "unaligned packed request");
+        remaining = bytes / 18 * 15;
+    }
+    checked(remaining % 8 == 0 && bytes <= (32u << 20), "weight tile bounds");
+    if (sockfd >= 0) {
+        unsigned char header[12];
+        uint64_t off = htobe64(offset);
+        uint32_t len = htonl((uint32_t)bytes | (packed ? UINT32_C(0x80000000) : 0));
+        memcpy(header, &off, 8);
+        memcpy(header + 8, &len, 4);
+        transmit(header, sizeof header);
+    } else {
+        checked(packed && packed_fd >= 0, "invalid local weight source");
+        offset = offset * 5 / 6;
+    }
     static uint64_t buf[32768];
-    while (bytes) {
-        size_t n = bytes < sizeof buf ? bytes : sizeof buf;
+    while (remaining) {
+        size_t n = remaining < sizeof buf ? remaining : sizeof buf;
         size_t got = 0;
         while (got < n) {
-            ssize_t k = recv(sockfd, (char *)buf + got, n - got, 0);
-            checked(k > 0, "receive weight block");
+            ssize_t k = sockfd >= 0 ? recv(sockfd, (char *)buf + got, n - got, 0)
+                                    : pread(packed_fd, (char *)buf + got, n - got, offset + got);
+            if (k < 0 && errno == EINTR) continue;
+            checked(k > 0, "read weight block");
             got += k;
         }
         for (size_t i = 0; i < n / 8; ++i)
             *dst++ = buf[i];
-        bytes -= n;
+        remaining -= n;
+        offset += n;
     }
 }

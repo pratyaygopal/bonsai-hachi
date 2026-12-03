@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-fw=bonsai-projection
+fw=bonsai-trit
 active=$(xmutil listapps | awk '$NF ~ /^0,?$/ {print $1}')
 for name in /sys/class/uio/uio*/name; do
     [[ -f $name && $(cat "$name") == "$active" ]] || continue
@@ -12,7 +12,7 @@ for name in /sys/class/uio/uio*/name; do
     fi
 done
 install -d "/lib/firmware/xilinx/$fw"
-install -m 644 build/pl/firmware/"$fw"/{bonsai-projection.bit.bin,bonsai-projection.dtbo,shell.json} "/lib/firmware/xilinx/$fw/"
+install -m 644 build/pl/firmware/"$fw"/{bonsai-trit.bit.bin,bonsai-trit.dtbo,shell.json} "/lib/firmware/xilinx/$fw/"
 if [[ -n $active ]]; then xmutil unloadapp; fi
 if ! xmutil loadapp "$fw"; then
     if [[ -n $active && $active != "$fw" ]]; then xmutil loadapp "$active"; fi
