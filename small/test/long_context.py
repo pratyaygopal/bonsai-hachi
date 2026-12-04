@@ -19,3 +19,16 @@ for prompt_tokens, output_tokens in ((520, 9), (32, 300)):
     if len(actual) != output_tokens or actual != oracle:
         raise SystemExit(f"token mismatch with {prompt_tokens} prompt and {output_tokens} output tokens")
     print(f"{prompt_tokens} prompt tokens, {len(actual)} output IDs matched llama.cpp")
+
+# Exhaust the host protocol without spending days running the model. The stub
+# validates every input ID and the absolute start of every accelerator command.
+for prompt_tokens, output_tokens in ((32768, 1), (1, 32768)):
+    ids = [str((i + 1) % 127) for i in range(prompt_tokens)]
+    text = subprocess.check_output(
+        [out / "token-budget", out / "weights.bin", str(output_tokens), "--stdin"],
+        input=" ".join(ids), text=True, stderr=subprocess.DEVNULL,
+    )
+    expected = [str((prompt_tokens + i + 1) % 127) for i in range(output_tokens)]
+    if text.split() != expected:
+        raise SystemExit("maximum token buffer or cross-command feedback mismatch")
+    print(f"driver fixture passed with {prompt_tokens} prompt and {output_tokens} output tokens")
