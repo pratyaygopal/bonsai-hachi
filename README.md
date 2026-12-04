@@ -1,4 +1,12 @@
-# Ternary Bonsai 2.5 27B on Kria KV260
+# Ternary Bonsai on Kria KV260
+
+The **1.7B decoder** runs the complete greedy generation loop in the FPGA.
+All weights stay in board DDR. A short-context board run measured
+**11.44 decode tokens/s** after an eight-token prompt and matched the
+CPU reference on every generated token. See the [1.7B build and chat
+instructions](small/README.md) and [board results](results/small.md).
+
+## Ternary Bonsai 2.5 27B
 
 This project runs the pinned Prism ML 27B GGUF on the physical KV260 with
 a custom FPGA accelerator. Four projection engines handle Q2_0 matrix

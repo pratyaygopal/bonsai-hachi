@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+mkdir -p build/small
+./small/host-build.sh >build/small/host-build.log 2>&1
+./small/demo.py --sim verify >build/small/verify.log 2>&1
+cd build/small
+for target in projection attention; do
+    SMALL_RTL_TEST=$target "${XILINX_ROOT:-/tools/Xilinx/2026.1}/Vitis/bin/vitis-run" --mode hls --tcl "$root/small/test/rtl.tcl" >"rtl-$target.log" 2>&1
+    grep -Eq 'Verilog[[:space:]]*\|[[:space:]]*Pass' "rtl-test-$target/kernel/sim/report/test_${target}_cosim.rpt"
+done
+cd "$root"
+sha256sum small/decoder.cpp small/decoder.h build/small/layout.h >build/small/simulated.sha256
