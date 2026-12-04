@@ -18,7 +18,7 @@ static float get(Word w,unsigned f) {
 int main() {
     const unsigned io=Context*512;
     std::vector<Word> mem(133120);
-    for(unsigned pos:{0u,31u}) {
+    for(unsigned pos:{0u,31u,34u,Context-1}) {
         for(unsigned h=0;h<16;h++) for(unsigned j=0;j<128;j++)
             set(mem[io+h*32+j/4],j%4,val(pos,h,j,1));
         for(unsigned h=0;h<8;h++) for(unsigned j=0;j<128;j++) {
@@ -33,7 +33,7 @@ int main() {
         test_attention(mem.data(),pos);
         double worst=0.;
         for(unsigned h=0;h<16;h++) {
-            double prob[32],den=0.;
+            double prob[Context],den=0.;
             for(unsigned t=0;t<=pos;t++) {
                 double dot=0.;
                 for(unsigned j=0;j<128;j++) dot+=val(pos,h,j,1)*val(t,h/2,j,2);

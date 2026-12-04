@@ -3,8 +3,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 mkdir -p build/small
+rm -f build/small/simulated.sha256
 ./small/host-build.sh >build/small/host-build.log 2>&1
 ./small/demo.py --sim verify >build/small/verify.log 2>&1
+./small/demo.py --sim --bitnet-prompts verify >build/small/verify-bitnet.log 2>&1
 cd build/small
 for target in projection attention; do
     SMALL_RTL_TEST=$target "${XILINX_ROOT:-/tools/Xilinx/2026.1}/Vitis/bin/vitis-run" --mode hls --tcl "$root/small/test/rtl.tcl" >"rtl-$target.log" 2>&1

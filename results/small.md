@@ -9,6 +9,59 @@ FPGA. The benchmark measures elapsed time on the ARM around an autonomous
 eight-token continuation. It excludes weight initialization, prompt
 processing and the first output decision. Rates are for one sequence.
 
+## Deployed 185 MHz build
+
+The FPGA generated every continuation from its own preceding output. The
+two models received the same numeric prompt IDs and generated eight timed
+tokens per run. They have different tokenizers. BitNet figures come from
+the RC7 exp2 clean KV260 profile at 245 MHz.
+
+| Prompt tokens | Bonsai run 1 (tok/s) | Bonsai run 2 (tok/s) | Bonsai mean (tok/s) | BitNet mean (tok/s) | Gain |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 15.7132 | 15.7012 | 15.7072 | 9.47851 | 65.7% |
+| 32 | 13.3783 | 13.3774 | 13.3779 | 8.47245 | 57.9% |
+
+Time to first token with weights loaded was 0.427 s at 8 prompt tokens
+and 1.865 s at 32. The FPGA matched the x86 and ARM llama.cpp references
+on all nine outputs of each numeric benchmark. The English prime-number
+and planet prompts gave nearly identical throughput. For the planet prompt,
+the FPGA matched the ARM reference on all nine outputs. The x86 reference
+chose a different fifth token. Two separately tokenized chat questions on
+the board produced `4` and `Tokyo` respectively, followed by end of generation.
+
+The implementation shares each KV head across two query heads and
+interleaves four history positions through a pipelined floating-point
+accumulator. At position 31, Verilog simulation measured 107,004 cycles
+in the attention fixture. All 2,048 outputs agreed with the double-precision
+reference within 1.84e-7 at the four tested positions (0, 31, 34 and 255).
+Projection RTL co-simulation passed at both input widths. Full-model
+C simulation matched x86 llama.cpp on the two numeric benchmarks, both
+English prompts, the arithmetic chat and the 255-token boundary case.
+
+Post-route timing closed with +0.111 ns setup and +0.010 ns hold slack,
+zero unconstrained internal endpoints and zero routing errors. The build
+uses 73,218 LUTs (62.5%), 90,050 registers (38.4%), 294 DSPs, 60.5 block
+RAM tiles and 12 UltraRAMs. The SHA-256 of the installed FPGA image is
+`3950784eea6e33338f0c68bdcc186c8377ec0815d22c5badd4915058eb37c968`.
+
+## Longer prompts
+
+Extending the numeric benchmark with the same repeated token gave the
+following physical measurements. Each continuation matched x86 llama.cpp.
+At the context boundary, a 255-token prompt and two output decisions
+exercised positions 254 and 255. The three on-board temperature sensors
+read 31.6, 29.2 and 29.5 °C immediately afterward.
+
+| Prompt tokens | Timed decode steps | Time to first token (s) | Decode tokens/s |
+| ---: | ---: | ---: | ---: |
+| 64 | 8 | 4.196 | 11.1687 |
+| 96 | 8 | 7.000 | 9.5834 |
+| 128 | 8 | 10.279 | 8.3929 |
+| 192 | 8 | 18.256 | 6.7225 |
+| 255 | 1 | 27.959 | 5.6781 |
+
+The per-run measurements and generated IDs are in the [board results TSV](small-185mhz.tsv).
+
 ## First 175 MHz build
 
 The first build closed timing with +0.401 ns setup and +0.010 ns hold slack.
