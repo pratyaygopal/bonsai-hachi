@@ -9,6 +9,14 @@ after 8 prompt tokens** and **13.29 after 32**. BitNet RC7 measured 9.48 and
 [Build and chat instructions](small/README.md) · [32K board results](results/context32k.md) ·
 [Earlier 256-position build](results/small.md)
 
+## Set up Bonsai 1.7B from a fresh clone
+
+1. [Prepare the Linux host and build the FPGA image](docs/setup-host.md). Fetch the pinned 1.7B checkpoint, run simulation, and synthesize the 185 MHz accelerator.
+2. [Prepare the KV260](docs/setup-kria.md). Boot Ubuntu, connect over SSH, and verify the 2 GiB DDR reservation. A board already configured for BitNet can reuse that reservation.
+3. [Deploy and run chat](docs/setup-runtime.md). Install the verified overlay, run a one-question smoke test, and check generated tokens against llama.cpp.
+
+Repo-local agent skills cover [Kria SSH and direct Ethernet](.agents/skills/ssh-kria/SKILL.md) and [Bonsai build, deployment and verification](.agents/skills/bonsai-kv260/SKILL.md).
+
 ## Ternary Bonsai 2.5 27B
 
 This project runs the pinned Prism ML 27B GGUF on the physical KV260 with

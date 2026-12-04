@@ -1,0 +1,6 @@
+{
+  "ddr_base": 34359738368,
+  "ddr_bytes": 2147483648,
+  "reserved_node": "bitnet@800000000",
+  "fit_config": "conf-smk-k26-revA-sck-kv-g-revB"
+}
