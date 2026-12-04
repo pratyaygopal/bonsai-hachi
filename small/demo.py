@@ -154,6 +154,7 @@ def main():
         p.error(f"--tokens must be max or between 1 and {CONTEXT}")
     if a.prompt=="-" and a.mode in ("chat","complete"):
         a.prompt=sys.stdin.read()
+        if not a.prompt: p.error("standard input contains no prompt")
     if a.mode in ("bench","verify"):
         errors = []
         for length, prompt in (BITNET_CASES if a.bitnet_prompts else CASES).items():
@@ -183,4 +184,7 @@ def main():
             except ValueError as exc: print(exc,file=sys.stderr); continue
             history=turns+[("assistant",answer)]
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except ValueError as exc:
+        raise SystemExit(str(exc))
