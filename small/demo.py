@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Run single-stream greedy generation and check the KV260 against llama.cpp."""
 import argparse
+import codecs
+from contextlib import ExitStack
 import os
 import platform
 from pathlib import Path
 import shlex
+import re
 import subprocess
 import sys
 
@@ -13,6 +16,7 @@ LOCAL_BOARD = platform.machine() == "aarch64" and (HERE / "board-runner").exists
 ROOT = HERE.parent
 OUT = ROOT / "build/small"
 MODEL = ROOT / "assets/bonsai-1.7b.gguf"
+CONTEXT = 32768  # qwen3.context_length in the pinned checkpoint
 CASES = {
     8: "The first ten prime numbers in order are",
     32: ("A list of the planets in order from the Sun starts with Mercury, Venus, Earth, "
@@ -28,8 +32,12 @@ def tokens(mode, *args):
         model = HERE / "bonsai-1.7b.gguf"
         if not model.is_file():
             raise ValueError("the board CPU reference needs bonsai-1.7b.gguf in the installed directory")
-    return subprocess.check_output([binary, model, mode, *map(str, args)],
-                                   text=True, stderr=subprocess.DEVNULL)
+    if mode=="text":
+        return subprocess.check_output([binary,model,mode,*map(str,args)],text=True,
+                                       stderr=subprocess.DEVNULL)
+    prompt,*values=args
+    return subprocess.check_output([binary,model,mode+"-stdin",*map(str,values)],input=str(prompt),
+                                   text=True,stderr=subprocess.DEVNULL)
 
 def template(turns):
     return "".join(f"<|im_start|>{role}\n{text}<|im_end|>\n" for role, text in turns) + \
@@ -44,50 +52,84 @@ def reference(args, mode, prompt, *values):
     ssh = ["ssh"]
     if cfg := os.getenv("BONSAI_SSH_CONFIG"):
         ssh += ["-F", cfg]
-    cmd = shlex.join(["./tokens-arm", "bonsai-1.7b.gguf", mode, prompt, *map(str,values)])
+    cmd = shlex.join(["./tokens-arm", "bonsai-1.7b.gguf", mode+"-stdin", *map(str,values)])
     return subprocess.check_output([*ssh,args.board,"cd ~/bonsai-kv260/small && "+cmd],
-                                   text=True,stderr=subprocess.DEVNULL)
+                                   input=prompt,text=True,stderr=subprocess.DEVNULL)
 
 def run(args, prompt, n, verify=False, context=None):
     ids = list(map(str,prompt)) if isinstance(prompt,list) else tokens("ids", prompt).split()
-    if len(ids) + n - 1 > 256:
-        raise ValueError("prompt and generation exceed the 256-token hardware context")
+    if not 1 <= len(ids) <= CONTEXT:
+        raise ValueError(f"prompt uses {len(ids):,} positions, hardware limit is {CONTEXT:,}")
+    available=CONTEXT-len(ids)+1
+    n=available if n is None else min(n,available)
     if context is not None and len(ids) != context:
         raise ValueError(f"tokenizer returned {len(ids)} tokens for the {context}-token case")
+    stream=args.mode in ("chat","complete")
+    flags=["--stream"] if stream else []
     if args.sim:
-        cmd = [OUT / "sim", OUT / "weights.bin", str(n), *ids]
+        cmd = [OUT / "sim", *flags, OUT / "weights.bin", str(n), *ids]
     elif LOCAL_BOARD:
-        cmd = ["sudo", HERE / "board-runner", HERE / "weights.bin", str(n), *ids]
+        cmd = ["sudo", HERE / "board-runner", *flags, HERE / "weights.bin", str(n), *ids]
     else:
         ssh = ["ssh"]
         if cfg := os.getenv("BONSAI_SSH_CONFIG"):
             ssh += ["-F", cfg]
-        remote = shlex.join(["sudo", "./board-runner", "weights.bin", str(n), *ids])
+        # SSH sends a single remote command argument. Large lists exceed the
+        # Linux per-argument limit. Upload them over standard input while
+        # keeping a terminal available to sudo.
+        if sum(len(i)+1 for i in ids)>48000:
+            path=subprocess.check_output([*ssh,args.board,
+                'umask 077; f=$(mktemp /tmp/bonsai-ids.XXXXXXXXXX) && cat > "$f" && echo "$f"'],
+                input=" ".join(ids),text=True).strip()
+            if not re.fullmatch(r"/tmp/bonsai-ids\.[A-Za-z0-9]+",path):
+                raise RuntimeError("board failed to stage token IDs")
+            remote=f"trap 'rm -f {path}' EXIT; "+shlex.join(["sudo","./board-runner",*flags,"weights.bin",str(n),"--stdin"])+f" < {path}"
+        else:
+            remote=shlex.join(["sudo","./board-runner",*flags,"weights.bin",str(n),*ids])
         cmd = [*ssh, "-t", args.board, "cd ~/bonsai-kv260/small && " + remote]
     # A PTY can merge the board's stdout and stderr. Parse the numeric ID line
     # and preserve timing, authentication prompts and status in the terminal.
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-    transcript = bytearray()
-    pending = b""
-    while chunk := os.read(proc.stdout.fileno(), 4096):
-        transcript.extend(chunk)
-        if not args.sim and not LOCAL_BOARD:
-            lines = (pending + chunk).split(b"\n")
-            pending = lines.pop()
+    generated=[]
+    pieces=[]
+    decoder=codecs.getincrementaldecoder("utf-8")(errors="replace")
+    with ExitStack() as stack:
+        if stream:
+            binary=HERE/"tokens-arm" if LOCAL_BOARD else OUT/"tokens"
+            vocab=HERE/"vocab.gguf" if LOCAL_BOARD else OUT/"vocab.gguf"
+            detok=stack.enter_context(subprocess.Popen([binary,vocab,"text-lines"],
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL))
+        proc=stack.enter_context(subprocess.Popen(cmd,stdout=subprocess.PIPE))
+        pending=b""
+        while chunk:=os.read(proc.stdout.fileno(),65536):
+            lines=(pending+chunk).split(b"\n")
+            pending=lines.pop()
             for line in lines:
-                if line.strip() and not all(s.isdigit() for s in line.split()):
+                fields=line.split()
+                if stream and len(fields)==2 and fields[0]==b"TOKEN" and fields[1].isdigit():
+                    generated.append(fields[1].decode())
+                    detok.stdin.write(fields[1]+b"\n")
+                    detok.stdin.flush()
+                    framed=detok.stdout.readline()
+                    if not framed: raise RuntimeError("tokenizer stopped during generation")
+                    piece=decoder.decode(bytes.fromhex(framed.decode()))
+                    pieces.append(piece)
+                    print(piece,end="",flush=True)
+                elif fields and all(s.isdigit() for s in fields):
+                    generated=[s.decode() for s in fields]
+                elif line.strip():
                     print(line.decode(errors="replace").rstrip(),file=sys.stderr,flush=True)
             if b"password" in pending.lower() and pending.rstrip().endswith(b":"):
                 sys.stderr.buffer.write(pending)
                 sys.stderr.buffer.flush()
-                pending = b""
-    generated = None
-    for line in transcript.decode(errors="replace").splitlines():
-        parts = line.strip().split()
-        if parts and all(s.isascii() and s.isdecimal() for s in parts):
-            generated = parts
-    if proc.wait() or not generated:
-        raise RuntimeError("generation failed")
+                pending=b""
+        if stream:
+            detok.stdin.close()
+            if detok.wait(): raise RuntimeError("tokenizer failed")
+        if proc.wait() or not generated: raise RuntimeError("generation failed")
+    if stream:
+        tail=decoder.decode(b"",final=True)
+        print(tail,flush=True)
+        return "".join(pieces)+tail
     if verify:
         ref = reference(args, "oracle", prompt, n).split()
         if generated != ref:
@@ -103,12 +145,15 @@ def main():
     p.add_argument("--sim", action="store_true")
     p.add_argument("--bitnet-prompts", action="store_true", help="use the RC7 numeric benchmark inputs")
     p.add_argument("--reference", choices=["host","board"], default="board" if LOCAL_BOARD else "host")
-    p.add_argument("--tokens", type=int, default=24)
+    p.add_argument("--tokens", type=lambda s: None if s.lower()=="max" else int(s), default=None,
+                   help="maximum generated tokens (default: all remaining positions, until EOS)")
     p.add_argument("mode", choices=["bench", "chat", "complete", "verify"])
     p.add_argument("prompt", nargs="?")
     a = p.parse_args()
-    if not 1 <= a.tokens <= 256:
-        p.error("--tokens must be between 1 and 256")
+    if a.tokens is not None and not 1 <= a.tokens <= CONTEXT:
+        p.error(f"--tokens must be max or between 1 and {CONTEXT}")
+    if a.prompt=="-" and a.mode in ("chat","complete"):
+        a.prompt=sys.stdin.read()
     if a.mode in ("bench","verify"):
         errors = []
         for length, prompt in (BITNET_CASES if a.bitnet_prompts else CASES).items():
@@ -123,9 +168,9 @@ def main():
         if errors: raise SystemExit(1)
     elif a.mode=="complete":
         if not a.prompt: p.error("complete needs a prompt")
-        print(run(a,a.prompt,a.tokens))
+        run(a,a.prompt,a.tokens)
     elif a.prompt:
-        print(run(a,template([("user",a.prompt)]),a.tokens))
+        run(a,template([("user",a.prompt)]),a.tokens)
     else:
         history=[]
         while True:
@@ -136,7 +181,6 @@ def main():
             turns=history+[("user",question)]
             try: answer=run(a,template(turns),a.tokens)
             except ValueError as exc: print(exc,file=sys.stderr); continue
-            print(answer,flush=True)
             history=turns+[("assistant",answer)]
 if __name__=="__main__":
     main()

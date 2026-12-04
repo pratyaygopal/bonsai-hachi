@@ -235,90 +235,173 @@ static void rotate(Word *mem,unsigned norm_base,float *vec,unsigned heads,const 
         }
     }
 }
-static void attend(Word *mem,unsigned layer,unsigned pos,float q[2048],
-                   const float k[1024],const float v[1024],float out[2048]) {
-    // Group the two query heads sharing each KV head. All historical K/V
-    // words for a head are contiguous, so a single burst pass feeds both.
-    static Word cache[Context*64];
-#pragma HLS bind_storage variable=cache type=ram_2p impl=uram
-    unsigned base=layout::KV+layer*Context*512;
-    for(unsigned h=0;h<8;h++) {
-        unsigned head=base+h*Context*64;
-        write_floats(mem,head+pos*64,k+h*128,128);
-        write_floats(mem,head+pos*64+32,v+h*128,128);
-        for(unsigned i=0;i<(pos+1)*64;i++) {
+// Each compressed KV record holds eight BF16 group scales, eight words of
+// low nibbles and four words of high bit pairs. Each group has 32 values.
+static void store_q6(Word *mem,unsigned base,const float *k,const float *v) {
+    Word record[13]={};
+    for(unsigned g=0;g<8;g++) {
+        float x[32];
+        float peak=0;
+        for(unsigned j=0;j<32;j++) {
 #pragma HLS pipeline II=1
-            cache[i]=mem[head+i];
+            unsigned i=(g%4)*32+j;
+            x[j]=g<4 ? k[i] : v[i];
+            float z=std::fabs(x[j]);
+            if(z>peak) peak=z;
         }
-        for(unsigned twin=0;twin<2;twin++) {
-            unsigned qi=(2*h+twin)*128;
-            float probs[Context],mx=-3.4e38f;
-            float query[128];
-#pragma HLS array_partition variable=query cyclic factor=4
-            for(unsigned j=0;j<128;j++) query[j]=q[qi+j];
-            // Interleave four positions. Each partial sum now has sixteen
-            // clocks before reuse, enough for a fully pipelined FP adder.
-            for(unsigned tile=0;tile<=pos;tile+=4) {
-                float acc[4][16]={};
-#pragma HLS array_partition variable=acc complete dim=0
-                for(unsigned i=0;i<128;i++) {
+        uint32_t scale_bits=bits(peak/31.f);
+        unsigned scale=(scale_bits+0x7fffu+((scale_bits>>16)&1))>>16;
+        record[0] |= Word(scale)<<(16*g);
+        float inv=scale ? 1.f/fp32(scale<<16) : 0.f;
+        Word low=0;
+        uint64_t high=0;
+        for(unsigned j=0;j<32;j++) {
 #pragma HLS pipeline II=1
-#pragma HLS dependence variable=acc inter false
-                    unsigned t=i%4,j=i/4;
-                    Word w=cache[(tile+t)*64+j];
-                    for(unsigned f=0;f<4;f++) {
-#pragma HLS unroll
-                        unsigned lane=(4*j+f)%16;
-                        float product=query[4*j+f]*fp32((uint32_t)(w>>(32*f)));
-                        float next=acc[t][lane]+product;
-#pragma HLS bind_op variable=next op=fadd impl=fulldsp latency=8
-                        acc[t][lane]=next;
-                    }
-                }
-                float dot[4]={};
-#pragma HLS array_partition variable=dot complete
-                for(unsigned i=0;i<16;i++)
-                    for(unsigned t=0;t<4;t++) {
-#pragma HLS unroll
-                        dot[t]+=acc[t][i];
-                    }
-                for(unsigned t=0;t<4;t++) if(tile+t<=pos) {
-                    probs[tile+t]=dot[t]*0.08838834764831845f;
-                    if(probs[tile+t]>mx) mx=probs[tile+t];
-                }
-            }
-            float denom=0,sum[128]={};
-#pragma HLS array_partition variable=sum cyclic factor=4
-            for(unsigned t=0;t<=pos;t++) {
-                float pr=std::exp(probs[t]-mx);
-                denom+=pr;
-                for(unsigned j=0;j<32;j++) {
+            float z=x[j]*inv;
+            int level=(int)(z+(z<0 ? -.5f : .5f));
+            unsigned code=(level < -31 ? -31 : level > 31 ? 31 : level)+32;
+            low |= Word(code&15)<<(4*j);
+            high |= uint64_t(code>>4)<<(2*j);
+        }
+        record[1+g]=low;
+        record[9+g/2] |= Word(high)<<(64*(g%2));
+    }
+    for(unsigned i=0;i<13;i++) mem[base+i]=record[i];
+}
+static void load_page(const Word *mem,unsigned head,unsigned start,unsigned live,
+                      Word cache[PagePositions*64]) {
+    unsigned base=head+kv_words(start);
+    if(start<ExactPrefix) {
+        for(unsigned i=0;i<live*64;i++) {
 #pragma HLS pipeline II=1
-                    Word w=cache[t*64+32+j];
-                    for(unsigned f=0;f<4;f++) {
-#pragma HLS unroll
-                        sum[4*j+f]+=pr*fp32((uint32_t)(w>>(32*f)));
-                    }
-                }
-            }
-            for(unsigned j=0;j<128;j++) {
+            cache[i]=mem[base+i];
+        }
+        return;
+    }
+    Word packed[PagePositions*13];
+#pragma HLS bind_storage variable=packed type=ram_2p impl=bram
+    for(unsigned i=0;i<live*13;i++) {
 #pragma HLS pipeline II=1
-                out[qi+j]=sum[j]/denom;
+        packed[i]=mem[base+i];
+    }
+    for(unsigned t=0;t<live;t++) {
+        Word scales=packed[t*13];
+        for(unsigned g=0;g<8;g++) {
+            float scale=fp32(uint32_t((uint16_t)(scales>>(16*g)))<<16);
+            Word low=packed[t*13+1+g];
+            uint64_t high=(uint64_t)(packed[t*13+9+g/2]>>(64*(g%2)));
+            for(unsigned j=0;j<8;j++) {
+#pragma HLS pipeline II=1
+                Word w=0;
+                for(unsigned f=0;f<4;f++) {
+#pragma HLS unroll
+                    unsigned i=4*j+f;
+                    unsigned code=((unsigned)(low>>(4*i))&15) | (((high>>(2*i))&3)<<4);
+                    w |= Word(bits((int(code)-32)*scale))<<(32*f);
+                }
+                cache[t*64+g*8+j]=w;
             }
         }
     }
 }
+static void attend_page(const Word cache[PagePositions*64],unsigned live,const float *q,
+                        bool first,float &previous_max,float &denom,float sum[128]) {
+#pragma HLS inline off
+    float probs[PagePositions],mx=first ? -3.4e38f : previous_max;
+    float query[128];
+#pragma HLS array_partition variable=query cyclic factor=4
+    for(unsigned j=0;j<128;j++) query[j]=q[j];
+    // Interleave four positions. Each partial sum now has sixteen
+    // clocks before reuse, enough for a fully pipelined FP adder.
+    for(unsigned tile=0;tile<live;tile+=4) {
+        float acc[4][16]={};
+#pragma HLS array_partition variable=acc complete dim=0
+        for(unsigned i=0;i<128;i++) {
+#pragma HLS pipeline II=1
+#pragma HLS dependence variable=acc inter false
+            unsigned t=i%4,j=i/4;
+            Word w=cache[(tile+t)*64+j];
+            for(unsigned f=0;f<4;f++) {
+#pragma HLS unroll
+                unsigned lane=(4*j+f)%16;
+                float product=query[4*j+f]*fp32((uint32_t)(w>>(32*f)));
+                float next=acc[t][lane]+product;
+#pragma HLS bind_op variable=next op=fadd impl=fulldsp latency=8
+                acc[t][lane]=next;
+            }
+        }
+        float dot[4]={};
+#pragma HLS array_partition variable=dot complete
+        for(unsigned i=0;i<16;i++)
+            for(unsigned t=0;t<4;t++) {
+#pragma HLS unroll
+                dot[t]+=acc[t][i];
+            }
+        for(unsigned t=0;t<4;t++) if(tile+t<live) {
+            probs[tile+t]=dot[t]*0.08838834764831845f;
+            if(probs[tile+t]>mx) mx=probs[tile+t];
+        }
+    }
+    // Rescale the accumulated softmax numerator and denominator when the
+    // running maximum increases. No history is discarded at a page boundary.
+    float factor=first ? 0.f : std::exp(previous_max-mx);
+    previous_max=mx;
+    denom=first ? 0.f : denom*factor;
+    for(unsigned j=0;j<128;j++) {
+#pragma HLS pipeline II=1
+        sum[j]=first ? 0.f : sum[j]*factor;
+    }
+    for(unsigned t=0;t<live;t++) {
+        float pr=std::exp(probs[t]-mx);
+        denom+=pr;
+        for(unsigned j=0;j<32;j++) {
+#pragma HLS pipeline II=1
+            Word w=cache[t*64+32+j];
+            for(unsigned f=0;f<4;f++) {
+#pragma HLS unroll
+                sum[4*j+f]+=pr*fp32((uint32_t)(w>>(32*f)));
+            }
+        }
+    }
+}
+static void attend(Word *mem,unsigned layer,unsigned pos,float q[2048],
+                   const float k[1024],const float v[1024],float out[2048],
+                   unsigned stride=HeadWords) {
+    static_assert(ExactPrefix%PagePositions==0,"cache format must change at a page boundary");
+    static Word cache[PagePositions*64];
+#pragma HLS bind_storage variable=cache type=ram_2p impl=uram
+    for(unsigned h=0;h<8;h++) {
+        unsigned head=layout::KV+(layer*8+h)*stride;
+        unsigned entry=head+kv_words(pos);
+        if(pos<ExactPrefix) {
+            write_floats(mem,entry,k+h*128,128);
+            write_floats(mem,entry+32,v+h*128,128);
+        } else store_q6(mem,entry,k+h*128,v+h*128);
+        float mx[2]={},den[2]={},sum[2][128];
+#pragma HLS array_partition variable=sum cyclic factor=4 dim=2
+        for(unsigned start=0;start<=pos;start+=PagePositions) {
+            unsigned left=pos-start+1,live=left<PagePositions ? left : PagePositions;
+            load_page(mem,head,start,live,cache);
+            for(unsigned twin=0;twin<2;twin++)
+                attend_page(cache,live,q+(2*h+twin)*128,start==0,mx[twin],den[twin],sum[twin]);
+        }
+        for(unsigned twin=0;twin<2;twin++)
+            for(unsigned j=0;j<128;j++) {
+#pragma HLS pipeline II=1
+                out[(2*h+twin)*128+j]=sum[twin][j]/den[twin];
+            }
+    }
+}
 static void embedding(Word *mem,unsigned token,float x[2048]) {
-    Word raw[36];
-    for(unsigned i=0;i<36;i++) raw[i]=mem[layout::EMBED+36*token+i];
+    // Embeddings are tied. Gather one row from the striped vocabulary head.
+    unsigned row=token%16,base=layout::HEAD+(token/16)*32*18;
     for(unsigned g=0;g<32;g++) {
-        unsigned off=g*18;
-        float d=half_value((uint16_t)(raw[off/16]>>(8*(off%16))));
+        Word scales=mem[base+g*18+row/8];
+        float d=half_value((uint16_t)(scales>>(16*(row%8))));
+        Word codes=mem[base+g*18+2+row];
         for(unsigned j=0;j<64;j++) {
 #pragma HLS pipeline II=1
-            unsigned byte=off+2+j/4;
-            unsigned q=(unsigned)(raw[byte/16]>>(8*(byte%16)+2*(j%4)))&3;
-            x[64*g+j]=d*(int(q)-1);
+            x[64*g+j]=d*(int((unsigned)(codes>>(2*j))&3)-1);
         }
     }
 }
@@ -387,7 +470,7 @@ extern "C" void bonsai_decode(Word *p0,Word *p1,Word *p2,Word *p3,
 #pragma HLS interface s_axilite port=prompt bundle=control offset=0x48
 #pragma HLS interface s_axilite port=generate bundle=control offset=0x50
 #pragma HLS interface s_axilite port=return bundle=control
-    p0[layout::MAIL+512]=0;
+    p0[CountWord]=0;
     if(!prompt || !generate || start>=Context || prompt>Context-start || generate-1>Context-start-prompt) return;
     unsigned next=0,count=0;
     for(unsigned i=0;i<prompt+generate-1;i++) {
@@ -396,9 +479,9 @@ extern "C" void bonsai_decode(Word *p0,Word *p1,Word *p2,Word *p3,
         bool emit=i+1>=prompt;
         next=step(p0,p1,p2,p3,token,start+i,emit);
         if(emit) {
-            p0[layout::MAIL+256+count++]=next;
+            p0[OutputBase+count++]=next;
             if(end_of_generation(next)) break;
         }
     }
-    p0[layout::MAIL+512]=count;
+    p0[CountWord]=count;
 }

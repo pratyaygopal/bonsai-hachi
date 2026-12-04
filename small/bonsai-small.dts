@@ -6,7 +6,7 @@
         __overlay__ {
             #address-cells = <2>;
             #size-cells = <2>;
-            firmware-name = "bonsai-small.bit.bin";
+            firmware-name = "bonsai-32k.bit.bin";
             resets = <&zynqmp_reset 116>, <&zynqmp_reset 117>,
                      <&zynqmp_reset 118>, <&zynqmp_reset 119>;
         };
@@ -16,9 +16,9 @@
         __overlay__ {
             #address-cells = <2>;
             #size-cells = <2>;
-            bonsai_small: bonsai-small@a4000000 {
+            bonsai_small: bonsai-32k@a4000000 {
                 compatible = "generic-uio";
-                linux,uio-name = "bonsai-small";
+                linux,uio-name = "bonsai-32k";
                 reg = <0x0 0xa4000000 0x0 0x10000>;
                 interrupt-parent = <&gic>;
                 interrupts = <0 89 4>;

@@ -1,4 +1,4 @@
-# Ternary Bonsai 1.7B on the physical KV260
+# Ternary Bonsai 1.7B with the 256-position KV cache
 
 The group-64 GGUF is pinned at revision
 `40e40ecfe50bdfab51628042b1f8f4e97f08acd0`. The DDR image is
@@ -9,7 +9,7 @@ FPGA. The benchmark measures elapsed time on the ARM around an autonomous
 eight-token continuation. It excludes weight initialization, prompt
 processing and the first output decision. Rates are for one sequence.
 
-## Deployed 185 MHz build
+## 185 MHz board measurements
 
 The FPGA generated every continuation from its own preceding output. The
 two models received the same numeric prompt IDs and generated eight timed
