@@ -7,9 +7,9 @@ for n in /sys/class/uio/uio*/name; do
     device=/dev/$(basename "$(dirname "$n")")
     if fuser "$device" >/dev/null 2>&1; then echo "FPGA in use through $device" >&2; exit 1; fi
 done
-fw=bonsai-small
+fw=bonsai-32k
 install -d "/lib/firmware/xilinx/$fw"
-install -m644 firmware/$fw/{bonsai-small.bit.bin,bonsai-small.dtbo,shell.json} "/lib/firmware/xilinx/$fw/"
+install -m644 firmware/$fw/{bonsai-32k.bit.bin,bonsai-32k.dtbo,shell.json} "/lib/firmware/xilinx/$fw/"
 if [[ -n $active ]]; then xmutil unloadapp; fi
 if ! xmutil loadapp "$fw"; then
     if [[ -n $active && $active != "$fw" ]]; then xmutil loadapp "$active"; fi

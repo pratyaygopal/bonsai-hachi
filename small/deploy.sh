@@ -18,17 +18,32 @@ for target in projection attention; do
     grep -Eq 'Verilog[[:space:]]*\|[[:space:]]*Pass' "$out/rtl-test-$target/kernel/sim/report/test_${target}_cosim.rpt"
 done
 cp small/{activate.sh,demo.py} "$out/"
-ssh "${ssh_opts[@]}" "$board" 'mkdir -p ~/bonsai-kv260/small'
+# Stage a complete installation before switching the FPGA. Hard links retain
+# the board's optional CPU checkpoint and any user files without copying them.
+stage=$(ssh "${ssh_opts[@]}" "$board" 'mkdir -p ~/bonsai-kv260/small && cd ~/bonsai-kv260 && stage=$(mktemp -d .small-release.XXXXXXXXXX) && cp -al small/. "$stage/" && echo "$stage"')
+[[ $stage =~ ^\.small-release\.[a-zA-Z0-9]+$ ]]
+dest="bonsai-kv260/$stage"
 (
     cd "$out"
     files=(weights.bin board-runner activate.sh demo.py tokens-arm vocab.gguf)
-    rsync -aR -e "$transport" "${files[@]}" "$board:bonsai-kv260/small/"
-    sha256sum "${files[@]}" | ssh "${ssh_opts[@]}" "$board" 'cd ~/bonsai-kv260/small && sha256sum -c'
+    rsync -aR -e "$transport" "${files[@]}" "$board:$dest/"
+    sha256sum "${files[@]}" | ssh "${ssh_opts[@]}" "$board" "cd ~/$dest && sha256sum -c"
 )
 (
     cd "$hw"
-    files=(firmware/bonsai-small/{bonsai-small.bit.bin,bonsai-small.dtbo,shell.json})
-    rsync -aR -e "$transport" "${files[@]}" "$board:bonsai-kv260/small/"
-    sha256sum "${files[@]}" | ssh "${ssh_opts[@]}" "$board" 'cd ~/bonsai-kv260/small && sha256sum -c'
+    files=(firmware/bonsai-32k/{bonsai-32k.bit.bin,bonsai-32k.dtbo,shell.json})
+    rsync -aR -e "$transport" "${files[@]}" "$board:$dest/"
+    sha256sum "${files[@]}" | ssh "${ssh_opts[@]}" "$board" "cd ~/$dest && sha256sum -c"
 )
-ssh -t "${ssh_opts[@]}" "$board" 'cd ~/bonsai-kv260/small && sudo ./activate.sh'
+ssh -t "${ssh_opts[@]}" "$board" "cd ~/$dest && sudo ./activate.sh"
+# Both directories are on the same filesystem. Existing chat processes retain
+# their history and the previous installation stays accessible at $stage.
+ssh "${ssh_opts[@]}" "$board" "cd ~/bonsai-kv260 && python3 - $stage" <<'PYTHON'
+import ctypes
+import os
+import sys
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.renameat2(-100, b"small", -100, os.fsencode(sys.argv[1]), 2):
+    raise OSError(ctypes.get_errno(), "could not exchange installation directories")
+print("Installed small. Previous installation is in", sys.argv[1])
+PYTHON

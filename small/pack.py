@@ -59,7 +59,10 @@ with (out / "weights.bin.tmp").open("wb") as f:
             f.write(words.tobytes())
         return address
 
-    constants['EMBED'] = write('embed', 'token_embd')
+    context = int(reader.fields['qwen3.context_length'].contents())
+    assert context == 32768
+    constants['CONTEXT'] = context
+    constants['EXACT_PREFIX'] = 512
     constants['HEAD'] = write('head', 'token_embd', True)
     constants['FINAL_NORM'] = write('norm', 'output_norm')
     constants['ROPE'] = mark('rope')
@@ -70,7 +73,7 @@ with (out / "weights.bin.tmp").open("wb") as f:
     i = np.arange(64)
     ramp = 1 - np.clip((i-low)/(high-low), 0, 1)
     freq = (1e6**(-i/64)) * (ramp + (1-ramp)*0.25)
-    phase = np.arange(256)[:, None] * freq
+    phase = np.arange(context)[:, None] * freq
     mag = 1 + 0.1*np.log(4)
     f.write((np.stack((np.cos(phase), np.sin(phase)), axis=2)*mag).astype('<f4').tobytes())
     names = ['attn_norm','attn_q_norm','attn_k_norm','ffn_norm','attn_q','attn_k',
@@ -89,8 +92,8 @@ with (out / "weights.bin.tmp").open("wb") as f:
         if layer:
             assert base == constants['LAYERS'] + layer * constants['LAYER_STRIDE']
     constants['KV'] = mark('kv')
-    constants['MAIL'] = constants['KV'] + 28*256*1024*2*4//16
-    assert constants['MAIL']*16 + 16384 < 2**31
+    constants['MAIL'] = constants['KV'] + 28 * 8 * (512*64 + (context-512)*13)
+    assert (constants['MAIL'] + 2*context + 1)*16 <= 2**31 - 4096
 header = "#pragma once\nnamespace layout {\n" + "".join(
     f"constexpr unsigned {k} = {v};\n" for k,v in constants.items()) + "}\n"
 (out / 'layout.h').write_text(header)
