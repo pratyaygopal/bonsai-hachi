@@ -1,12 +1,13 @@
 # Ternary Bonsai on Kria KV260
 
-The **1.7B decoder** runs the complete greedy generation loop in the FPGA.
-All weights stay in board DDR. On the KV260, the 185 MHz build averaged
-**15.71 decode tokens/s after 8 prompt tokens** and **13.38 after 32**.
-Both benchmarks matched the CPU reference on every generated token.
-The same two benchmarks measured 9.48 and 8.47 tokens/s with BitNet RC7.
-See the [1.7B build and chat
-instructions](small/README.md) and [board results](results/small.md).
+The **1.7B decoder** runs the complete greedy generation loop on the FPGA
+with the model's full **32,768-position context**. Chat streams output until
+EOS or the context limit. The 185 MHz KV260 averaged **15.61 decode tokens/s
+after 8 prompt tokens** and **13.29 after 32**. BitNet RC7 measured 9.48 and
+8.47 tokens/s on the same numeric benchmarks.
+
+[Build and chat instructions](small/README.md) · [32K board results](results/context32k.md) ·
+[Earlier 256-position build](results/small.md)
 
 ## Ternary Bonsai 2.5 27B
 
