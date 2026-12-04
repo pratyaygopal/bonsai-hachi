@@ -62,10 +62,12 @@ prefix. Clock and throughput measurements apply to one sequence.
 
 ## Build and verify
 
+For a fresh host or microSD card, start with the [host setup](../docs/setup-host.md), [board setup](../docs/setup-kria.md) and [deployment guide](../docs/setup-runtime.md).
+
 Use the repository's pinned llama.cpp source and the Xilinx 2026.1 tools.
 The `host` and `kv260` llama.cpp builds supply the tokenizer and reference
-libraries. Install NumPy and the Python dependencies of that revision's
-`gguf-py` package. The image packer verifies the checkpoint hash, all
+libraries. Activate the Python environment from the host guide, which pins
+NumPy 1.26.4 to reproduce the rotary tables. The image packer verifies the checkpoint hash, all
 projection weight codes and scales, and the layout of all 28 layers.
 
 ```sh
