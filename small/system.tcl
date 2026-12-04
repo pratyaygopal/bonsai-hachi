@@ -27,7 +27,7 @@ set_property -dict [list CONFIG.PSU__USE__M_AXI_GP0 1 CONFIG.PSU__USE__M_AXI_GP1
     CONFIG.PSU__CRL_APB__PL0_REF_CTRL__SRCSEL IOPLL CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ 100] $ps
 create_bd_cell -type ip -vlnv [lindex [get_ipdefs bonsai.local:*:bonsai_decode:*] end] decoder
 set pll [create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz:6.0 pll]
-set mhz 175
+set mhz 185
 if {[info exists ::env(BONSAI_CLK_MHZ)]} {set mhz $::env(BONSAI_CLK_MHZ)}
 set_property -dict [list CONFIG.PRIM_SOURCE No_buffer CONFIG.PRIM_IN_FREQ [expr {[get_property CONFIG.FREQ_HZ [get_bd_pins ps/pl_clk0]]/1000000.0}] CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $mhz CONFIG.USE_RESET false] $pll
 create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 rst

@@ -71,7 +71,8 @@ smaller exported vocabulary.
 Verilog co-simulation of the production projection and attention functions.
 Projection tests use original GGUF rows at widths 2,048 and 6,144 and check
 all four stripes against an independent dot product. Attention tests check
-all heads at positions 0 and 31 against a double-precision reference.
-Vivado reports setup and hold slack before the packaging step. Deploy
+all heads at positions 0, 31, 34 and 255 against a double-precision reference.
+The default implementation clock is 185 MHz. Vivado checks post-route
+setup and hold slack before the packaging step. Deploy
 verifies hashes on the board before switching the overlay. Re-select the
 overlay after reboot using `sudo ./activate.sh` in the installed directory.
