@@ -6,6 +6,7 @@ file mkdir $out
 create_project -force small [file join $out routed] -part xck26-sfvc784-2LV-c
 set ip [file join $out hls kernel impl ip]
 if {[info exists ::env(BONSAI_HLS_IP)]} {set ip [file normalize $::env(BONSAI_HLS_IP)]}
+if {[info exists ::env(BONSAI_RTL_BUILD)]} {set ip [file join $root small rtl]}
 set_property ip_repo_paths $ip [current_project]
 update_ip_catalog
 set xdc [file join $root hardware pl_clock.xdc]
@@ -73,4 +74,6 @@ foreach delay {max min} {
     if {$slack eq "" || $slack < 0} {error "Timing failure ($delay): $slack"}
 }
 file copy -force [file join $out routed small.runs impl_1 system_wrapper.bit] [file join $out small.bit]
-file copy -force [file join $ip bonsai-sources.sha256] [file join $out synthesized.sha256]
+if {![info exists ::env(BONSAI_RTL_BUILD)]} {
+    file copy -force [file join $ip bonsai-sources.sha256] [file join $out synthesized.sha256]
+}

@@ -62,6 +62,8 @@ prefix. Clock and throughput measurements apply to one sequence.
 
 ## Build and verify
 
+Use the [portable RTL instructions](rtl/README.md) for the Verilog/SystemVerilog build, full-core simulation and platform integration. The commands below reproduce the original HLS build.
+
 For a fresh host or microSD card, start with the [host setup](../docs/setup-host.md), [board setup](../docs/setup-kria.md) and [deployment guide](../docs/setup-runtime.md).
 
 Use the repository's pinned llama.cpp source and the Xilinx 2026.1 tools.
@@ -76,8 +78,8 @@ projection weight codes and scales, and the layout of all 28 layers.
 ./build.sh host
 ./build.sh kv260
 python3 small/pack.py
-./small/build-hw.sh
-./small/deploy.sh ubuntu@BOARD
+./small/build-hw.sh --hls
+BONSAI_HW_DIR="$PWD/build/small/hardware" ./small/deploy.sh ubuntu@BOARD
 ```
 
 The two existing llama.cpp builds can be reused. The 1.7B build only needs

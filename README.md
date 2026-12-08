@@ -9,6 +9,8 @@ after 8 prompt tokens** and **13.29 after 32**. BitNet RC7 measured 9.48 and
 [Build and chat instructions](small/README.md) · [32K board results](results/context32k.md) ·
 [Earlier 256-position build](results/small.md)
 
+The default [portable RTL decoder](small/rtl/README.md) builds from Verilog and SystemVerilog. On the KV260 it sustained **15.607 and 13.293 decode tokens/s** on the 8- and 32-token profiles. The core uses 164 DSPs and 87,591 LUTs. [RTL verification and board results](results/rtl.md)
+
 ## Set up Bonsai 1.7B from a fresh clone
 
 1. [Prepare the Linux host and build the FPGA image](docs/setup-host.md). Fetch the pinned 1.7B checkpoint, run simulation, and synthesize the 185 MHz accelerator.

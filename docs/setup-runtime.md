@@ -6,6 +6,7 @@ Start with the verified image from [host setup](setup-host.md) and a board that 
 
 ```bash
 board=ubuntu@kria.local
+export BONSAI_HW_DIR="${BONSAI_HW_DIR:-$PWD/build/small/hardware-rtl}"
 ./small/deploy.sh "$board"
 ```
 

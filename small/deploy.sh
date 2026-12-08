@@ -8,15 +8,22 @@ if [[ -n ${BONSAI_SSH_CONFIG:-} ]]; then ssh_opts=(-F "$BONSAI_SSH_CONFIG"); fi
 printf -v transport '%q ' ssh "${ssh_opts[@]}"
 ./small/board-build.sh
 out=build/small
-hw=${BONSAI_HW_DIR:-$PWD/build/small/hardware}
-cmp "$out/simulated.sha256" "$hw/synthesized.sha256"
+hw=${BONSAI_HW_DIR:-$PWD/build/small/hardware-rtl}
+# Older checkouts may only have the original HLS build.
+if [[ -z ${BONSAI_HW_DIR:-} && ! -d $hw ]]; then hw=$PWD/build/small/hardware; fi
+if [[ -f "$hw/rtl-simulated.sha256" ]]; then
+    ./small/rtl/sources.sh | cmp - "$hw/rtl-simulated.sha256"
+    cmp "$hw/rtl-simulated.sha256" "$hw/synthesized.sha256"
+else
+    cmp "$out/simulated.sha256" "$hw/synthesized.sha256"
+    for target in projection attention; do
+        grep -Eq 'Verilog[[:space:]]*\|[[:space:]]*Pass' "$out/rtl-test-$target/kernel/sim/report/test_${target}_cosim.rpt"
+    done
+fi
 sha256sum -c "$hw/synthesized.sha256"
 (cd "$hw" && sha256sum -c firmware.sha256)
 grep -Fq 'All user specified timing constraints are met.' "$hw/timing.rpt"
 grep -Fq 'checking unconstrained_internal_endpoints (0)' "$hw/timing.rpt"
-for target in projection attention; do
-    grep -Eq 'Verilog[[:space:]]*\|[[:space:]]*Pass' "$out/rtl-test-$target/kernel/sim/report/test_${target}_cosim.rpt"
-done
 cp small/{activate.sh,demo.py} "$out/"
 # Stage a complete installation before switching the FPGA. Hard links retain
 # the board's optional CPU checkpoint and any user files without copying them.

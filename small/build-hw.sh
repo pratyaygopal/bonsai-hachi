@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ $# == 0 ]]; then
+    ./small/host-build.sh
+    exec ./small/rtl/build.sh
+fi
+if [[ $# != 1 || $1 != --hls ]]; then echo "Usage: $0 [--hls]" >&2; exit 2; fi
 root=$PWD
 xilinx=${XILINX_ROOT:-/tools/Xilinx/2026.1}
 "$root/small/verify.sh"
