@@ -1,4 +1,4 @@
-# Ternary Bonsai on Kria KV260
+# Ternary Bonsai on Kria KV260 and Alveo U55C
 
 The **1.7B decoder** runs the complete greedy generation loop on the FPGA
 with the model's full **32,768-position context**. Chat streams output until
@@ -11,7 +11,11 @@ after 8 prompt tokens** and **13.29 after 32**. BitNet RC7 measured 9.48 and
 
 The default [portable RTL decoder](small/rtl/README.md) builds from Verilog and SystemVerilog. On the KV260 it sustained **15.607 and 13.293 decode tokens/s** on the 8- and 32-token profiles. The core uses 164 DSPs and 87,591 LUTs. [RTL verification and board results](results/rtl.md)
 
-## Set up Bonsai 1.7B from a fresh clone
+## Alveo U55C
+
+The U55C build runs the 1.7B decoder with four 256-bit projection readers on independent HBM channels. It uses XRT for weight loading and generation. [Hardware image, build and run instructions](small/u55c/README.md)
+
+## Set up Bonsai 1.7B on KV260 from a fresh clone
 
 1. [Prepare the Linux host and build the FPGA image](docs/setup-host.md). Fetch the pinned 1.7B checkpoint, run simulation, and synthesize the 185 MHz accelerator.
 2. [Prepare the KV260](docs/setup-kria.md). Boot Ubuntu, connect over SSH, and verify the 2 GiB DDR reservation. A board already configured for BitNet can reuse that reservation.

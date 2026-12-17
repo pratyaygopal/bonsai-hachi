@@ -1,0 +1,64 @@
+# Bonsai 1.7B on Alveo U55C
+
+The kernel runs all 28 layers, the tied vocabulary head, greedy selection and token feedback. It accepts the same packed checkpoint and 32,768-token context as the Kria build. The host allocates five XRT buffers using the linked kernel's argument group IDs.
+
+| Kernel argument | HBM channels | AXI width | Contents |
+| --- | --- | ---: | --- |
+| `state` | 0–3, contiguous | 128 bits | Embedding table, norm scales, rotary table, KV cache and token mailboxes |
+| `p0` | 4 | 256 bits | First quarter of each projection |
+| `p1` | 6 | 256 bits | Second quarter |
+| `p2` | 8 | 256 bits | Third quarter |
+| `p3` | 10 | 256 bits | Fourth quarter |
+
+For each 16-row tile and 64-input group, a reader consumes one beat of FP16 scales followed by eight beats of ternary codes. Two dot products run per code beat. All four readers execute concurrently. The original readers use 18 narrower beats for the same work. The host splits the projection weights once per invocation. After loading, only prompt and result mailboxes cross PCIe.
+
+## Generate tokens
+
+Use a U55C with XRT and the `xilinx_u55c_gen3x16_xdma_3_202210_1` shell. Obtain the [hardware image](../../artifacts/u55c/bonsai_hbm.xclbin) and verify its checksum from the repository root.
+
+```bash
+(cd artifacts/u55c && sha256sum -c bonsai_hbm.xclbin.sha256)
+source /opt/xilinx/xrt/setup.sh
+```
+
+Follow the checkpoint section of the [host setup](../../docs/setup-host.md) to generate `build/small/layout.h`, `weights.bin` and `vocab.gguf`. The U55C needs the x86 host libraries for tokenization and the llama.cpp reference. The `./build.sh kv260` cross-build is optional for this target. With the packed weights and layout available, the numeric runner needs only XRT and a C++17 compiler.
+
+```bash
+small/u55c/host-build.sh
+build/small/xrt-runner artifacts/u55c/bonsai_hbm.xclbin build/small/weights.bin 2 16
+```
+
+Prompt ID 16 should produce `25 16`. Device index 0 is the default. Set `BONSAI_XRT_DEVICE` to select another XRT index. The runner also accepts a space-separated prompt on standard input using `--stdin` in place of the prompt IDs. To tokenize text, run chat, and compare the two numeric benchmark prompts with the CPU oracle, build the repository's host utilities.
+
+```bash
+small/host-build.sh
+small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --tokens 32 chat 'What is 2 + 2?'
+small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --bitnet-prompts bench
+```
+
+## Rebuild the hardware image
+
+Source the Vivado and Vitis 2025.1 settings and set `PLATFORM` to the absolute path of the U55C development platform's `.xpfm`. The build reads the generated 32K layout header, compiles the HLS kernel, links against the XDMA shell and checks the packaged HBM assignments and routed clock. The outputs are `build/u55c/bonsai_hbm.xclbin`, its SHA-256 file, and `xclbin-info.txt`. [AMD U55C development platform](https://www.amd.com/en/support/downloads/alveo-downloads.html/accelerators/alveo/u55c.html)
+
+```bash
+small/u55c/build.sh
+```
+
+## Simulate without a card
+
+The C simulator uses the host's bank packing and the U55C kernel. The functional comparison runs the 8- and 32-token benchmark prompts and an arithmetic chat prompt against the pinned llama.cpp.
+
+```bash
+small/host-build.sh
+small/u55c/host-build.sh sim
+small/demo.py --u55c-sim --bitnet-prompts verify
+```
+
+With Vitis 2025.1, XSim and the U55C device license available, the following commands compare the two projection datapaths at the same 5 ns clock. Each test checks 128 individual rows and the winner against the GGUF for input widths 2,048 and 6,144. The full-kernel test reads the `.xo` produced by the hardware build, runs its packaged RTL and vendor floating-point models against independent AXI memory slaves, and checks the greedy output and mailbox canary.
+
+```bash
+mkdir -p build/u55c
+(cd build/u55c && BONSAI_U55C=baseline vitis-run --mode hls --tcl ../../small/test/rtl.tcl)
+(cd build/u55c && BONSAI_U55C=1 vitis-run --mode hls --tcl ../../small/test/rtl.tcl)
+small/u55c/test/run.sh
+```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run single-stream greedy generation and check the KV260 against llama.cpp."""
+"""Run single-stream greedy generation and compare FPGA output with llama.cpp."""
 import argparse
 import codecs
 from contextlib import ExitStack
@@ -66,8 +66,11 @@ def run(args, prompt, n, verify=False, context=None):
         raise ValueError(f"tokenizer returned {len(ids)} tokens for the {context}-token case")
     stream=args.mode in ("chat","complete")
     flags=["--stream"] if stream else []
-    if args.sim:
-        cmd = [OUT / "sim", *flags, OUT / "weights.bin", str(n), *ids]
+    if args.u55c:
+        cmd = [OUT / "xrt-runner", args.u55c, *flags, OUT / "weights.bin", str(n), *ids]
+    elif args.sim or args.u55c_sim:
+        runner = "hbm-sim" if args.u55c_sim else "sim"
+        cmd = [OUT / runner, *flags, OUT / "weights.bin", str(n), *ids]
     elif LOCAL_BOARD:
         cmd = ["sudo", HERE / "board-runner", *flags, HERE / "weights.bin", str(n), *ids]
     else:
@@ -142,7 +145,10 @@ def run(args, prompt, n, verify=False, context=None):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--board", default="ubuntu@10.42.0.104")
-    p.add_argument("--sim", action="store_true")
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--sim", action="store_true")
+    target.add_argument("--u55c-sim", action="store_true", help="run the HBM kernel in C simulation")
+    target.add_argument("--u55c", metavar="XCLBIN", help="run on a local Alveo U55C using XRT")
     p.add_argument("--bitnet-prompts", action="store_true", help="use the RC7 numeric benchmark inputs")
     p.add_argument("--reference", choices=["host","board"], default="board" if LOCAL_BOARD else "host")
     p.add_argument("--tokens", type=lambda s: None if s.lower()=="max" else int(s), default=None,

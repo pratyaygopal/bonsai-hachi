@@ -19,6 +19,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+#ifdef BONSAI_U55C
+#include "u55c/transport.h"
+#include <memory>
+static std::unique_ptr<HbmDecoder> hbm;
+#endif
 using Clock=std::chrono::steady_clock;
 constexpr size_t ImageBytes=size_t(layout::KV)*16;
 static void check(bool ok,const char *s) { if(!ok) throw std::runtime_error(s); }
@@ -78,12 +83,19 @@ static void run(Word *mem,unsigned start,unsigned prompt,unsigned n,bool stream=
         check(Clock::now()<until,"FPGA timeout"); usleep(100);
     }
     __sync_synchronize();
+#elif defined(BONSAI_U55C)
+    hbm->run(mem,start,prompt,n);
 #else
     bonsai_decode(mem,mem,mem,mem,start,prompt,n);
 #endif
     if(stream) emit_available(mem,n,sent);
 }
 int main(int argc,char **argv) try {
+#ifdef BONSAI_XRT
+    if(argc<5) throw std::runtime_error("usage: xrt-runner image.xclbin [--stream] weights.bin output-count prompt-id...");
+    const char *xclbin=argv[1];
+    --argc; ++argv;
+#endif
     bool stream=argc>1 && std::string(argv[1])=="--stream";
     if(stream) {--argc;++argv;}
     if(argc<4) {fprintf(stderr,"usage: runner weights.bin output-count prompt-token-id...\n");return 2;}
@@ -126,8 +138,14 @@ int main(int argc,char **argv) try {
     if(!resident) {tag[0]=0;__sync_synchronize();}
 #else
     bool resident=false;
+#ifdef BONSAI_XRT
+    const char *index=std::getenv("BONSAI_XRT_DEVICE");
+    hbm=std::make_unique<HbmDecoder>(index ? std::stoul(index) : 0,xclbin);
+    auto *mem=hbm->state_mapping();
+#else
     auto *mem=(Word*)mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
     check(mem!=MAP_FAILED,"simulation memory");
+#endif
 #endif
     std::vector<uint64_t> buf(65536);
     for(size_t off=0;!resident && off<ImageBytes;) {
@@ -137,6 +155,12 @@ int main(int argc,char **argv) try {
         off+=n;
     }
     close(fd);
+#ifdef BONSAI_U55C
+#ifndef BONSAI_XRT
+    hbm=std::make_unique<HbmDecoder>();
+#endif
+    hbm->load(mem);
+#endif
 #ifdef BOARD
     if(!resident) {
         __sync_synchronize();
@@ -204,6 +228,9 @@ int main(int argc,char **argv) try {
         // Keep each command autonomous and bound the work remaining if the
         // client disconnects. At long context each individual token costs more.
         unsigned chunk=std::min({32u,unsigned(gen-output.size()),std::max(1u,8192u/(start+1))});
+#ifdef BONSAI_XRT
+        if(stream) chunk=1;
+#endif
         store_uint(mem,layout::MAIL,output.back());
         run(mem,start,1,chunk,stream);
         unsigned count=load_uint(mem,CountWord);check(count>0 && count<=chunk,"decode failed");

@@ -90,6 +90,11 @@ static int dot_half(uint64_t codes, const uint64_t *a) {
     return sum;
 #endif
 }
+#ifdef BONSAI_U55C
+#include "u55c/hbm.h"
+#include "u55c/projection.h"
+#else
+using WeightBeat = Word;
 #if defined(__SYNTHESIS__) || defined(BONSAI_RTL_TYPE)
 using Stream=hls::stream<Word>;
 static void burst(const Word *mem, unsigned n, Stream &s) {
@@ -157,7 +162,7 @@ template<int Port> static void stripe(const Word *mem, unsigned base, const Act 
 #endif
     reduce_tiles(s,a,groups,rows,valid,head,y,winner);
 }
-static void parallel(Word *p0,Word *p1,Word *p2,Word *p3,unsigned base,
+static void parallel(const Word *p0,const Word *p1,const Word *p2,const Word *p3,unsigned base,
                      Act a[4][96],unsigned groups,unsigned rows,unsigned actual,bool head,
                      float out[4][1536],Winner wins[4]) {
 #pragma HLS inline off
@@ -172,7 +177,9 @@ static void parallel(Word *p0,Word *p1,Word *p2,Word *p3,unsigned base,
     stripe<3>(p3,base+3*stride,a[3],groups,rows,actual-3*rows,head,out[3],wins[3]);
 }
 
-static unsigned project(Word *p0,Word *p1,Word *p2,Word *p3,unsigned base,
+#endif
+
+static unsigned project(const WeightBeat *p0,const WeightBeat *p1,const WeightBeat *p2,const WeightBeat *p3,unsigned base,
                         Act a[4][96],unsigned width,unsigned rows,float *y,bool head=false) {
 #pragma HLS inline off
     static float out[4][1536];
@@ -405,7 +412,8 @@ static void embedding(Word *mem,unsigned token,float x[2048]) {
         }
     }
 }
-static unsigned step(Word *p0,Word *p1,Word *p2,Word *p3,unsigned token,unsigned pos,bool output) {
+static unsigned step(Word *state,const WeightBeat *p0,const WeightBeat *p1,
+                     const WeightBeat *p2,const WeightBeat *p3,unsigned token,unsigned pos,bool output) {
 #pragma HLS allocation function instances=project limit=1
 #pragma HLS allocation function instances=quantize limit=1
 #pragma HLS allocation function instances=norm limit=1
@@ -416,26 +424,26 @@ static unsigned step(Word *p0,Word *p1,Word *p2,Word *p3,unsigned token,unsigned
 #pragma HLS bind_storage variable=gate type=ram_2p impl=uram
 #pragma HLS bind_storage variable=up type=ram_2p impl=uram
 #pragma HLS array_partition variable=a complete dim=1
-    embedding(p0,token,x);
-    read_floats(p0,layout::ROPE+pos*32,rope,128);
+    embedding(state,token,x);
+    read_floats(state,layout::ROPE+pos*32,rope,128);
     for(unsigned l=0;l<28;l++) {
         unsigned base=layout::LAYERS+l*layout::LAYER_STRIDE;
-        norm(p0,base+layout::ATTN_NORM,x,z,Hidden);
+        norm(state,base+layout::ATTN_NORM,x,z,Hidden);
         quantize(z,Hidden/64,a);
         project(p0,p1,p2,p3,base+layout::ATTN_Q,a,Hidden,Hidden,q);
         project(p0,p1,p2,p3,base+layout::ATTN_K,a,Hidden,1024,k);
         project(p0,p1,p2,p3,base+layout::ATTN_V,a,Hidden,1024,v);
-        rotate(p0,base+layout::ATTN_Q_NORM,q,16,rope);
-        rotate(p0,base+layout::ATTN_K_NORM,k,8,rope);
+        rotate(state,base+layout::ATTN_Q_NORM,q,16,rope);
+        rotate(state,base+layout::ATTN_K_NORM,k,8,rope);
         for(unsigned i=0;i<1024;i++) v[i]=round_half(v[i]);
-        attend(p0,l,pos,q,k,v,context);
+        attend(state,l,pos,q,k,v,context);
         quantize(context,Hidden/64,a);
         project(p0,p1,p2,p3,base+layout::ATTN_OUTPUT,a,Hidden,Hidden,z);
         for(unsigned i=0;i<Hidden;i++) {
 #pragma HLS pipeline II=1
             x[i]+=z[i];
         }
-        norm(p0,base+layout::FFN_NORM,x,z,Hidden);
+        norm(state,base+layout::FFN_NORM,x,z,Hidden);
         quantize(z,Hidden/64,a);
         project(p0,p1,p2,p3,base+layout::FFN_GATE,a,Hidden,Feed,gate);
         project(p0,p1,p2,p3,base+layout::FFN_UP,a,Hidden,Feed,up);
@@ -451,11 +459,21 @@ static unsigned step(Word *p0,Word *p1,Word *p2,Word *p3,unsigned token,unsigned
         }
     }
     if(!output) return 0;
-    norm(p0,layout::FINAL_NORM,x,z,Hidden);
+    norm(state,layout::FINAL_NORM,x,z,Hidden);
     quantize(z,Hidden/64,a);
     return project(p0,p1,p2,p3,layout::HEAD,a,Hidden,Vocab,z,true);
 }
 
+#ifdef BONSAI_U55C
+extern "C" void bonsai_hbm(Word *state,const WeightBeat *p0,const WeightBeat *p1,
+                           const WeightBeat *p2,const WeightBeat *p3,
+                           unsigned start,unsigned prompt,unsigned generate) {
+#pragma HLS interface m_axi port=state bundle=state_mem offset=slave max_widen_bitwidth=128
+#pragma HLS interface m_axi port=p0 bundle=weights0 offset=slave max_read_burst_length=64 num_read_outstanding=8 max_widen_bitwidth=256
+#pragma HLS interface m_axi port=p1 bundle=weights1 offset=slave max_read_burst_length=64 num_read_outstanding=8 max_widen_bitwidth=256
+#pragma HLS interface m_axi port=p2 bundle=weights2 offset=slave max_read_burst_length=64 num_read_outstanding=8 max_widen_bitwidth=256
+#pragma HLS interface m_axi port=p3 bundle=weights3 offset=slave max_read_burst_length=64 num_read_outstanding=8 max_widen_bitwidth=256
+#else
 extern "C" void bonsai_decode(Word *p0,Word *p1,Word *p2,Word *p3,
                               unsigned start,unsigned prompt,unsigned generate) {
 #pragma HLS interface m_axi port=p0 offset=slave bundle=ddr0 max_read_burst_length=64 num_read_outstanding=4
@@ -470,18 +488,20 @@ extern "C" void bonsai_decode(Word *p0,Word *p1,Word *p2,Word *p3,
 #pragma HLS interface s_axilite port=prompt bundle=control offset=0x48
 #pragma HLS interface s_axilite port=generate bundle=control offset=0x50
 #pragma HLS interface s_axilite port=return bundle=control
-    p0[CountWord]=0;
+    Word *state=p0;
+#endif
+    state[CountWord]=0;
     if(!prompt || !generate || start>=Context || prompt>Context-start || generate-1>Context-start-prompt) return;
     unsigned next=0,count=0;
     for(unsigned i=0;i<prompt+generate-1;i++) {
-        unsigned token=i<prompt ? (unsigned)p0[layout::MAIL+i] : next;
+        unsigned token=i<prompt ? (unsigned)state[layout::MAIL+i] : next;
         if(token>=Vocab) return;
         bool emit=i+1>=prompt;
-        next=step(p0,p1,p2,p3,token,start+i,emit);
+        next=step(state,p0,p1,p2,p3,token,start+i,emit);
         if(emit) {
-            p0[OutputBase+count++]=next;
+            state[OutputBase+count++]=next;
             if(end_of_generation(next)) break;
         }
     }
-    p0[CountWord]=count;
+    state[CountWord]=count;
 }

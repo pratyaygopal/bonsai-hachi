@@ -29,6 +29,7 @@ struct Port {
     CData &bvalid, &bready;
     std::deque<Burst> reads, writes;
     unsigned responses=0;
+    bool single_burst=false;
 
     static Burst burst(uint64_t addr,unsigned len,unsigned size,unsigned type) {
         uint64_t count=uint64_t(len+1)*16;
@@ -37,8 +38,8 @@ struct Port {
         return {addr-base,len+1};
     }
     void drive(uint8_t *mem) {
-        arready=reads.size()<8;
-        awready=writes.size()<4;
+        arready=single_burst ? reads.empty() : reads.size()<8;
+        awready=single_burst ? writes.empty() && !responses : writes.size()<4;
         rvalid=!reads.empty();
         rlast=rvalid && reads.front().left==1;
         if (rvalid) std::memcpy(rdata.data(),mem+reads.front().offset,16);
@@ -125,7 +126,8 @@ struct Simulation {
 }
 
 int main(int argc,char **argv) try {
-    if(argc!=2)throw std::runtime_error("usage: decoder-sim weights.bin");
+    bool single=argc==3 && std::string(argv[2])=="--single";
+    if(argc!=2 && !single)throw std::runtime_error("usage: decoder-sim weights.bin [--single]");
     auto *mem=static_cast<uint8_t*>(mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_ANONYMOUS|MAP_PRIVATE,-1,0));
     if(mem==MAP_FAILED)throw std::runtime_error("allocate simulation memory");
     std::ifstream image(argv[1],std::ios::binary|std::ios::ate);
@@ -134,6 +136,7 @@ int main(int argc,char **argv) try {
         throw std::runtime_error("weight image size or read failure");
     auto word=[mem](unsigned i)->uint32_t& {return *reinterpret_cast<uint32_t*>(mem+uint64_t(i)*16);};
     Simulation sim(mem);
+    for(auto &port:sim.ports) port.single_burst=single;
     sim.dut.ap_rst_n=0;
     for(int i=0;i<8;++i)sim.tick();
     sim.dut.ap_rst_n=1;
@@ -148,14 +151,16 @@ int main(int argc,char **argv) try {
     if(word(CountWord)!=0 || word(OutputBase)!=0xc0ffee)throw std::runtime_error("context guard");
     word(layout::MAIL)=16;
     word(CountWord)=~0u;
-    word(OutputBase+2)=0xc0ffee;
-    sim.write(0x40,0);sim.write(0x48,1);sim.write(0x50,2);sim.write(0x00,1);
+    unsigned outputs=single ? 1 : 2;
+    word(OutputBase+outputs)=0xc0ffee;
+    sim.write(0x40,0);sim.write(0x48,1);sim.write(0x50,outputs);sim.write(0x00,1);
     sim.wait_done();
-    if(word(CountWord)!=2 || word(OutputBase)!=25 || word(OutputBase+1)!=16 || word(OutputBase+2)!=0xc0ffee){
+    if(word(CountWord)!=outputs || word(OutputBase)!=25 || (!single && word(OutputBase+1)!=16) || word(OutputBase+outputs)!=0xc0ffee){
         std::cerr<<"generated "<<word(OutputBase)<<" "<<word(OutputBase+1)<<"\n";
         throw std::runtime_error("decoder output mismatch");
     }
-    std::cout<<"PASS full decoder, prompt [16], generated [25,16] in "<<sim.cycles<<" cycles\n";
+    std::cout<<"PASS full decoder, prompt [16], generated "<<(single ? "[25]" : "[25,16]")
+             <<" in "<<sim.cycles<<" cycles\n";
     munmap(mem,bytes);
     return 0;
 } catch(const std::exception &e) {std::cerr<<e.what()<<"\n";return 1;}

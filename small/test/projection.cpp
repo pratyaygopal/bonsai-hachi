@@ -1,7 +1,7 @@
 // Compile the production modules with their four independent memory ports.
 // The fixture lays two row tiles on each port and uses a deterministic input.
 #include "../decoder.cpp"
-extern "C" void test_projection(Word *p0,Word *p1,Word *p2,Word *p3,unsigned width) {
+extern "C" void test_projection(WeightBeat *p0,WeightBeat *p1,WeightBeat *p2,WeightBeat *p3,unsigned width) {
 #pragma HLS interface m_axi port=p0 bundle=a depth=16384
 #pragma HLS interface m_axi port=p1 bundle=b depth=16384
 #pragma HLS interface m_axi port=p2 bundle=c depth=16384
