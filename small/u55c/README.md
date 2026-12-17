@@ -65,7 +65,7 @@ mkdir -p build/u55c
 small/u55c/test/run.sh
 ```
 
-For a faster full-kernel simulation, Verilator can run the same AXI testbench using the XO's scheduled RTL and latency settings. It uses AMD's Floating-Point Operator 7.1 C model for arithmetic and native binary16 conversions with subnormal flushing. Set `BONSAI_FPO_DIR` if the model library is installed outside `$XILINX_VITIS/lnx64/tools/fpo_v7_1`. The comparison model accepts one burst at a time on each port and returns one beat per cycle within a burst.
+For a faster full-kernel simulation, Verilator can run the same AXI testbench using the XO's scheduled RTL and latency settings. The simulation uses AMD's Floating-Point Operator 7.1 C model for arithmetic and native binary16 conversions with subnormal flushing. Set `BONSAI_FPO_DIR` if the model library is installed outside `$XILINX_VITIS/lnx64/tools/fpo_v7_1`. The comparison model accepts one burst at a time on each port and returns one beat per cycle within a burst. Git LFS stores the prebuilt XO used by these commands.
 
 ```bash
 small/u55c/test/verilate.sh artifacts/u55c/bonsai_hbm.xo
