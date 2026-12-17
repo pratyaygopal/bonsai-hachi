@@ -6,13 +6,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
-extern "C" void test_projection(Word*,Word*,Word*,Word*,unsigned);
+#ifdef BONSAI_U55C
+#include "../u55c/hbm.h"
+#else
+using WeightBeat=Word;
+#endif
+extern "C" void test_projection(WeightBeat*,WeightBeat*,WeightBeat*,WeightBeat*,unsigned);
 int main() {
     FILE *raw=fopen(getenv("SMALL_GGUF"),"rb"),*image=fopen(getenv("SMALL_IMAGE"),"rb");
     if(!raw || !image) return 2;
     struct Fixture {unsigned width,offset,layout;};
     for(auto c:{Fixture{2048,95092992,layout::ATTN_Q},Fixture{6144,96862976,layout::FFN_DOWN}}) {
-        std::vector<Word> banks[4];
+        std::vector<WeightBeat> banks[4];
         unsigned groups=c.width/64, bankrows=512;
         std::vector<unsigned char> tile(32*groups*18);
         std::vector<float> ref;
@@ -20,8 +25,15 @@ int main() {
             banks[p].resize(16384);
             fseek(image,(layout::LAYERS+c.layout)*16L+p*bankrows*groups*18L,SEEK_SET);
             if(fread(tile.data(),1,tile.size(),image)!=tile.size()) return 2;
-            for(unsigned j=0;j<tile.size()/16;j++) for(unsigned k=0;k<16;k++)
-                banks[p][p*(tile.size()/16)+j] |= Word(tile[j*16+k])<<(8*k);
+#ifdef BONSAI_U55C
+            constexpr unsigned bytes=32;
+            unsigned offset=0;
+#else
+            constexpr unsigned bytes=16;
+            unsigned offset=p*(tile.size()/bytes);
+#endif
+            for(unsigned j=0;j<tile.size()/bytes;j++) for(unsigned k=0;k<bytes;k++)
+                banks[p][offset+j] |= WeightBeat(tile[j*bytes+k])<<(8*k);
             fseek(raw,c.offset+p*bankrows*groups*18L,SEEK_SET);
             if(fread(tile.data(),1,tile.size(),raw)!=tile.size()) return 2;
             for(unsigned r=0;r<32;r++) {
