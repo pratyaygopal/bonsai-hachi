@@ -1,5 +1,7 @@
 # Bonsai 1.7B on Alveo U55C
 
+[Build and simulation results](../../results/u55c.md)
+
 The kernel runs all 28 layers, the tied vocabulary head, greedy selection and token feedback. It accepts the same packed checkpoint and 32,768-token context as the Kria build. The host allocates five XRT buffers using the linked kernel's argument group IDs.
 
 | Kernel argument | HBM channels | AXI width | Contents |
@@ -61,4 +63,18 @@ mkdir -p build/u55c
 (cd build/u55c && BONSAI_U55C=baseline vitis-run --mode hls --tcl ../../small/test/rtl.tcl)
 (cd build/u55c && BONSAI_U55C=1 vitis-run --mode hls --tcl ../../small/test/rtl.tcl)
 small/u55c/test/run.sh
+```
+
+For a faster full-kernel simulation, Verilator can run the same AXI testbench using the XO's scheduled RTL and latency settings. It uses AMD's Floating-Point Operator 7.1 C model for arithmetic and native binary16 conversions with subnormal flushing. Set `BONSAI_FPO_DIR` if the model library is installed outside `$XILINX_VITIS/lnx64/tools/fpo_v7_1`. The comparison model accepts one burst at a time on each port and returns one beat per cycle within a burst.
+
+```bash
+small/u55c/test/verilate.sh artifacts/u55c/bonsai_hbm.xo
+BONSAI_TEST_OUTPUTS=2 small/u55c/test/verilate.sh artifacts/u55c/bonsai_hbm.xo
+```
+
+The long-context C regression also checks a 520-token prompt and a 300-token continuation. Build its mailbox driver fixture and run it from the repository root.
+
+```bash
+g++ -O2 -std=gnu++17 -Ibuild/small small/runner.cpp small/test/token_budget.cpp -o build/small/token-budget
+python3 small/test/long_context.py --u55c
 ```

@@ -14,7 +14,7 @@ constexpr uint64_t bases[]={0,0x80000000,0xc0000000,0x100000000,0x140000000};
 void fail(const char *msg) { std::fprintf(stderr,"%s\n",msg); std::abort(); }
 }
 
-extern "C" void init_memory(const char *path) {
+extern "C" void init_memory(const char *path,int outputs) {
     state=static_cast<Word*>(mmap(nullptr,StateBytes,PROT_READ|PROT_WRITE,MAP_ANONYMOUS|MAP_PRIVATE,-1,0));
     auto *f=std::fopen(path,"rb");
     if(state==MAP_FAILED || !f || std::fread(state,16,layout::KV,f)!=layout::KV || std::fgetc(f)!=EOF)
@@ -28,7 +28,7 @@ extern "C" void init_memory(const char *path) {
     split_weights(state,ptrs);
     state[layout::MAIL]=16;
     state[CountWord]=~Word(0);
-    state[OutputBase+1]=0xc0ffee;
+    state[OutputBase+outputs]=0xc0ffee;
 }
 
 extern "C" void read_beat(int port,unsigned long long addr,unsigned *data) {
@@ -47,7 +47,10 @@ extern "C" void write_state(unsigned long long addr,const unsigned *data,unsigne
         if(mask & (1u<<i)) reinterpret_cast<char*>(state)[addr+i]=reinterpret_cast<const char*>(data)[i];
 }
 
-extern "C" int check_output() {
-    std::printf("output=%u count=%u\n",unsigned(state[OutputBase]),unsigned(state[CountWord]));
-    return state[CountWord]==1 && state[OutputBase]==25 && state[OutputBase+1]==0xc0ffee;
+extern "C" int check_output(int outputs) {
+    std::printf("output=%u",unsigned(state[OutputBase]));
+    if(outputs==2) std::printf(",%u",unsigned(state[OutputBase+1]));
+    std::printf(" count=%u\n",unsigned(state[CountWord]));
+    return state[CountWord]==unsigned(outputs) && state[OutputBase]==25 &&
+           (outputs==1 || state[OutputBase+1]==16) && state[OutputBase+outputs]==0xc0ffee;
 }
