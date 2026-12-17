@@ -15,5 +15,5 @@ xvhdl ip_repo/*/subcore_prj/*.gen/*/ip/*/sim/*.vhd
 xvlog "${rtl[0]}"/*.v
 xvlog -sv "$root/small/u55c/test/decode_tb.sv"
 xelab work.decode_tb -s decode_tb -sv_lib memory -L xpm -L unisims_ver
-xsim decode_tb -testplusarg "weights=$weights" -runall | tee run.log
+xsim decode_tb -testplusarg "weights=$weights" -testplusarg "outputs=${BONSAI_TEST_OUTPUTS:-1}" -runall | tee run.log
 grep -F 'PASS full XO RTL' run.log

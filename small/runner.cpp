@@ -218,6 +218,7 @@ int main(int argc,char **argv) try {
         run(mem,start,chunk,1,stream && start+chunk==prompt);
         check(load_uint(mem,CountWord)==1,"prefill failed");
         first=load_uint(mem,OutputBase);
+        check(first<Vocab,"invalid prefill result");
         start+=chunk;
         if(stream && start<prompt) fprintf(stderr,"prefill %u/%u\n",start,prompt);
     }

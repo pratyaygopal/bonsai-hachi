@@ -1,0 +1,2 @@
+output=25 count=1
+PASS full XO RTL, prompt [16], output [25], 6708900 clocks

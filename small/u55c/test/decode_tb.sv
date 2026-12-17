@@ -27,9 +27,9 @@ module read_bank #(parameter PORT=0, W=128)(
 endmodule
 
 module decode_tb;
-    import "DPI-C" function void init_memory(string filename);
+    import "DPI-C" function void init_memory(string filename,int outputs);
     import "DPI-C" function void write_state(longint unsigned addr,bit [127:0] data,int unsigned mask);
-    import "DPI-C" function int check_output();
+    import "DPI-C" function int check_output(int outputs);
     bit clk=0, resetn=0;
     always #2.5 clk=!clk;
     integer cycles=0;
@@ -100,10 +100,13 @@ module decode_tb;
     endtask
 
     string path;
+    int outputs;
     longint unsigned base;
     initial begin
         if(!$value$plusargs("weights=%s",path)) $fatal(1,"weight image required");
-        init_memory(path);
+        if(!$value$plusargs("outputs=%d",outputs)) outputs=1;
+        if(outputs!=1 && outputs!=2) $fatal(1,"fixture supports one or two output IDs");
+        init_memory(path,outputs);
         repeat(16) @(negedge clk);
         resetn=1;
         for(int i=0;i<5;i++) begin
@@ -111,11 +114,11 @@ module decode_tb;
             write_reg('h10+12*i,base[31:0]);
             write_reg('h14+12*i,base[63:32]);
         end
-        write_reg('h4c,0); write_reg('h54,1); write_reg('h5c,1);
+        write_reg('h4c,0); write_reg('h54,1); write_reg('h5c,outputs);
         write_reg(4,1); write_reg(8,1); write_reg(0,1);
         wait(irq);
-        if(!check_output()) $fatal(1,"generated token or canary mismatch");
-        $display("PASS full XO RTL, prompt [16], output [25], %0d clocks",cycles);
+        if(!check_output(outputs)) $fatal(1,"generated token or canary mismatch");
+        $display("PASS full XO RTL, prompt [16], %0d checked output IDs, %0d clocks",outputs,cycles);
         $finish;
     end
 endmodule
