@@ -1,0 +1,2 @@
+output=25,16 count=2
+PASS full XO RTL, prompt [16], 2 checked output IDs, 13461422 clocks
