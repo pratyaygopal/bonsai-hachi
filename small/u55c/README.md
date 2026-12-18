@@ -14,6 +14,20 @@ The kernel runs all 28 layers, the tied vocabulary head, greedy selection and to
 
 For each 16-row tile and 64-input group, a reader consumes one beat of FP16 scales followed by eight beats of ternary codes. Two dot products run per code beat. All four readers execute concurrently. The original readers use 18 narrower beats for the same work. The host splits the projection weights once per invocation. After loading, only prompt and result mailboxes cross PCIe.
 
+## Deploy on hft03
+
+Open the Guacamole terminal when your group has the card. From a fresh checkout, run:
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b feature/u55c-hbm https://github.com/pratyaygopal/bonsai-hachi.git
+cd bonsai-hachi
+./deploy-hft.sh
+```
+
+The launcher checks the live shell interface UUID on PCIe user function `0000:83:00.1`, prepares the pinned weights, compiles the XRT host, loads the packaged image and checks two generated IDs. A successful run ends with `PASS Bonsai on 0000:83:00.1 generated 25 16`. The script uses the assigned user function directly. Set `BONSAI_HFT_BDF` to select a different compatible card.
+
+The first run needs HTTPS, Python 3.10–3.12, curl and about 2 GiB of available disk. The card host needs a C++17 compiler and the XRT development files under `/opt/xilinx/xrt` (override with `XILINX_XRT`). Later runs reuse the checksum-verified weights and header. To finish the download and model preparation before your card slot, run `./deploy-hft.sh --prepare` from the clone.
+
 ## Generate tokens
 
 Use a U55C with XRT and the `xilinx_u55c_gen3x16_xdma_3_202210_1` shell. Obtain the [hardware image](../../artifacts/u55c/bonsai_hbm.xclbin) and verify its checksum from the repository root.
@@ -30,7 +44,7 @@ small/u55c/host-build.sh
 build/small/xrt-runner artifacts/u55c/bonsai_hbm.xclbin build/small/weights.bin 2 16
 ```
 
-Prompt ID 16 should produce `25 16`. Device index 0 is the default. Set `BONSAI_XRT_DEVICE` to select another XRT index. The runner also accepts a space-separated prompt on standard input using `--stdin` in place of the prompt IDs. To tokenize text, run chat, and compare the two numeric benchmark prompts with the CPU oracle, build the repository's host utilities.
+Prompt ID 16 should produce `25 16`. Device index 0 is the default. Set `BONSAI_XRT_DEVICE` to an XRT index or PCIe user-function address to select another card. The runner also accepts a space-separated prompt on standard input using `--stdin` in place of the prompt IDs. To tokenize text, run chat, and compare the two numeric benchmark prompts with the CPU oracle, build the repository's host utilities.
 
 ```bash
 small/host-build.sh

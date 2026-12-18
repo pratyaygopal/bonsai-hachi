@@ -15,6 +15,16 @@ The default [portable RTL decoder](small/rtl/README.md) builds from Verilog and 
 
 The U55C build runs the 1.7B decoder with four 256-bit projection readers on independent HBM channels. It uses XRT for weight loading and generation. [Hardware image, build and run instructions](small/u55c/README.md)
 
+When your group has the U55C on `hft03`, open its Guacamole terminal and run:
+
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b feature/u55c-hbm https://github.com/pratyaygopal/bonsai-hachi.git
+cd bonsai-hachi
+./deploy-hft.sh
+```
+
+The script downloads and prepares the matching model on first use, loads the image and checks for output IDs `25 16`.
+
 ## Set up Bonsai 1.7B on KV260 from a fresh clone
 
 1. [Prepare the Linux host and build the FPGA image](docs/setup-host.md). Fetch the pinned 1.7B checkpoint, run simulation, and synthesize the 185 MHz accelerator.

@@ -6,6 +6,7 @@
 #include <vector>
 
 #ifdef BONSAI_XRT
+#include <string>
 #include <xrt/xrt_bo.h>
 #include <xrt/xrt_device.h>
 #include <xrt/xrt_kernel.h>
@@ -24,8 +25,8 @@ class HbmDecoder {
 
 public:
 #ifdef BONSAI_XRT
-    HbmDecoder(unsigned index, const char *xclbin)
-        : device(index), kernel(device,device.load_xclbin(xclbin),"bonsai_hbm"),
+    HbmDecoder(const std::string &device_id, const char *xclbin)
+        : device(device_id), kernel(device,device.load_xclbin(xclbin),"bonsai_hbm"),
           state(device,(size_t(CountWord)+1)*sizeof(Word),kernel.group_id(0)) {
         for (unsigned p=0; p<4; ++p) {
             buffers[p]=xrt::bo(device,BankBytes,kernel.group_id(p+1));
