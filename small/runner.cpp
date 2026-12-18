@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/file.h>
@@ -90,31 +91,80 @@ static void run(Word *mem,unsigned start,unsigned prompt,unsigned n,bool stream=
 #endif
     if(stream) emit_available(mem,n,sent);
 }
+static void generate(Word *mem,const std::vector<unsigned> &ids,unsigned gen,bool stream) {
+    unsigned prompt=ids.size();
+    auto begin=Clock::now();
+    unsigned first=0;
+    for(unsigned start=0;start<prompt;) {
+        unsigned chunk=std::min({128u,prompt-start,std::max(1u,32768u/(start+1))});
+        for(unsigned i=0;i<chunk;i++) store_uint(mem,layout::MAIL+i,ids[start+i]);
+        run(mem,start,chunk,1,stream && start+chunk==prompt);
+        check(load_uint(mem,CountWord)==1,"prefill failed");
+        first=load_uint(mem,OutputBase);
+        check(first<Vocab,"invalid prefill result");
+        start+=chunk;
+        if(stream && start<prompt) fprintf(stderr,"prefill %u/%u\n",start,prompt);
+    }
+    auto split=Clock::now();
+    std::vector<unsigned> output={first};
+    while(output.size()<gen && !end_of_generation(output.back())) {
+        unsigned start=prompt+output.size()-1;
+        // Keep each command autonomous and bound the work remaining if the
+        // client disconnects. At long context each individual token costs more.
+        unsigned chunk=std::min({32u,unsigned(gen-output.size()),std::max(1u,8192u/(start+1))});
+#ifdef BONSAI_XRT
+        if(stream) chunk=1;
+#endif
+        store_uint(mem,layout::MAIL,output.back());
+        run(mem,start,1,chunk,stream);
+        unsigned count=load_uint(mem,CountWord);check(count>0 && count<=chunk,"decode failed");
+        for(unsigned i=0;i<count;i++) {
+            unsigned id=load_uint(mem,OutputBase+i);check(id<Vocab,"invalid generated token");
+            output.push_back(id);
+        }
+    }
+    auto end=Clock::now();
+    if(!stream) {
+        for(size_t i=0;i<output.size();i++) printf(i?" %u":"%u",output[i]);
+        puts("");fflush(stdout);
+    }
+    unsigned count=output.size()-1;
+    double pre=std::chrono::duration<double>(split-begin).count();
+    double dec=std::chrono::duration<double>(end-split).count();
+    if(!stream) fprintf(stderr,"prompt=%u prefill_s=%.6f decode_steps=%u decode_s=%.6f decode_tok_s=%.4f\n",
+            prompt,pre,count,dec,count/dec);
+}
 int main(int argc,char **argv) try {
 #ifdef BONSAI_XRT
-    if(argc<5) throw std::runtime_error("usage: xrt-runner image.xclbin [--stream] weights.bin output-count prompt-id...");
+    if(argc<4) throw std::runtime_error("usage: xrt-runner image.xclbin [--stream] weights.bin output-count prompt-id...");
     const char *xclbin=argv[1];
     --argc; ++argv;
 #endif
+    bool session=argc>1 && std::string(argv[1])=="--session";
+    if(session) {--argc;++argv;}
     bool stream=argc>1 && std::string(argv[1])=="--stream";
     if(stream) {--argc;++argv;}
-    if(argc<4) {fprintf(stderr,"usage: runner weights.bin output-count prompt-token-id...\n");return 2;}
-    unsigned long requested=std::stoul(argv[2]);
-    check(requested>=1 && requested<=Context,"invalid output count");
-    unsigned gen=requested;
     std::vector<unsigned> ids;
-    if(argc==4 && std::string(argv[3])=="--stdin") {
-        unsigned long id;
-        while(std::cin>>id) {
-            check(id<Vocab && ids.size()<Context,"invalid token ID or prompt length");
-            ids.push_back(id);
+    unsigned gen=0;
+    if (session) {
+        check(argc==2, "usage: --session [--stream] weights.bin");
+    } else {
+        if(argc<4) {fprintf(stderr,"usage: runner weights.bin output-count prompt-token-id...\n");return 2;}
+        unsigned long requested=std::stoul(argv[2]);
+        check(requested>=1 && requested<=Context,"invalid output count");
+        gen=requested;
+        if(argc==4 && std::string(argv[3])=="--stdin") {
+            unsigned long id;
+            while(std::cin>>id) {
+                check(id<Vocab && ids.size()<Context,"invalid token ID or prompt length");
+                ids.push_back(id);
+            }
+            check(std::cin.eof(),"invalid input");
+        } else for(int i=3;i<argc;i++) {
+            unsigned long id=std::stoul(argv[i]);check(id<Vocab,"invalid token ID");ids.push_back(id);
         }
-        check(std::cin.eof(),"invalid input");
-    } else for(int i=3;i<argc;i++) {
-        unsigned long id=std::stoul(argv[i]);check(id<Vocab,"invalid token ID");ids.push_back(id);
+        check(!ids.empty() && ids.size()<=Context && gen-1<=Context-ids.size(),"context limit");
     }
-    check(!ids.empty() && ids.size()<=Context && gen-1<=Context-ids.size(),"context limit");
-    unsigned prompt=ids.size();
     int fd=open(argv[1],O_RDONLY); struct stat st;
     check(fd>=0 && fstat(fd,&st)==0 && size_t(st.st_size)==ImageBytes,"weight image size");
     size_t bytes=size_t(CountWord+1)*16;
@@ -173,7 +223,7 @@ int main(int argc,char **argv) try {
     // The rest of the DDR aperture contains a synthetic zero-valued history.
     // Keep the identity page and weights intact. Exercise the real top-level
     // interface and check that output canaries survive a full history read.
-    check(prompt==1 && gen==1,"boundary fixture takes one token");
+    check(ids.size()==1 && gen==1,"boundary fixture takes one token");
     for(size_t i=size_t(layout::KV)*2;i<size_t(layout::MAIL)*2;i++)
         ((volatile uint64_t*)mem)[i]=0;
     store_uint(mem,layout::MAIL,ids[0]);
@@ -210,45 +260,24 @@ int main(int argc,char **argv) try {
            Context-1,last,seeded,zero_seconds,seeded_seconds);
     return 0;
 #endif
-    auto begin=Clock::now();
-    unsigned first=0;
-    for(unsigned start=0;start<prompt;) {
-        unsigned chunk=std::min({128u,prompt-start,std::max(1u,32768u/(start+1))});
-        for(unsigned i=0;i<chunk;i++) store_uint(mem,layout::MAIL+i,ids[start+i]);
-        run(mem,start,chunk,1,stream && start+chunk==prompt);
-        check(load_uint(mem,CountWord)==1,"prefill failed");
-        first=load_uint(mem,OutputBase);
-        check(first<Vocab,"invalid prefill result");
-        start+=chunk;
-        if(stream && start<prompt) fprintf(stderr,"prefill %u/%u\n",start,prompt);
-    }
-    auto split=Clock::now();
-    std::vector<unsigned> output={first};
-    while(output.size()<gen && !end_of_generation(output.back())) {
-        unsigned start=prompt+output.size()-1;
-        // Keep each command autonomous and bound the work remaining if the
-        // client disconnects. At long context each individual token costs more.
-        unsigned chunk=std::min({32u,unsigned(gen-output.size()),std::max(1u,8192u/(start+1))});
-#ifdef BONSAI_XRT
-        if(stream) chunk=1;
-#endif
-        store_uint(mem,layout::MAIL,output.back());
-        run(mem,start,1,chunk,stream);
-        unsigned count=load_uint(mem,CountWord);check(count>0 && count<=chunk,"decode failed");
-        for(unsigned i=0;i<count;i++) {
-            unsigned id=load_uint(mem,OutputBase+i);check(id<Vocab,"invalid generated token");
-            output.push_back(id);
+    if (session) {
+        puts("READY"); fflush(stdout);
+        for (std::string line; std::getline(std::cin,line);) {
+            std::istringstream request(line);
+            unsigned limit, id;
+            check(bool(request >> limit) && limit >= 1 && limit <= Context, "invalid output limit");
+            ids.clear();
+            while (!(request >> std::ws).eof()) {
+                check(bool(request >> id) && id < Vocab && ids.size() < Context,
+                      "invalid token ID or prompt length");
+                ids.push_back(id);
+            }
+            check(request.eof() && !ids.empty() && limit - 1 <= Context - ids.size(), "invalid request");
+            generate(mem,ids,limit,stream);
+            puts("DONE"); fflush(stdout);
         }
+    } else {
+        generate(mem,ids,gen,stream);
     }
-    auto end=Clock::now();
-    if(!stream) {
-        for(size_t i=0;i<output.size();i++) printf(i?" %u":"%u",output[i]);
-        puts("");fflush(stdout);
-    }
-    unsigned count=output.size()-1;
-    double pre=std::chrono::duration<double>(split-begin).count();
-    double dec=std::chrono::duration<double>(end-split).count();
-    if(!stream) fprintf(stderr,"prompt=%u prefill_s=%.6f decode_steps=%u decode_s=%.6f decode_tok_s=%.4f\n",
-            prompt,pre,count,dec,count/dec);
     return 0;
 } catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}

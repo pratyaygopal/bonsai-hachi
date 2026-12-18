@@ -58,6 +58,21 @@ def reference(args, mode, prompt, *values):
     return subprocess.check_output([*ssh,args.board,"cd ~/bonsai-kv260/small && "+cmd],
                                    input=prompt,text=True,stderr=subprocess.DEVNULL)
 
+def output_chunks(cmd, session, ids, limit):
+    if session is not None:
+        session.stdin.write((" ".join([str(limit), *ids]) + "\n").encode())
+        session.stdin.flush()
+        for line in session.stdout:
+            if line == b"DONE\n":
+                return
+            yield line
+        raise RuntimeError("U55C session stopped before the request completed")
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
+        while chunk := os.read(proc.stdout.fileno(), 65536):
+            yield chunk
+        if proc.wait():
+            raise RuntimeError("generation failed")
+
 def run(args, prompt, n, verify=False, context=None):
     ids = list(map(str,prompt)) if isinstance(prompt,list) else tokens("ids", prompt).split()
     if not 1 <= len(ids) <= CONTEXT:
@@ -103,9 +118,8 @@ def run(args, prompt, n, verify=False, context=None):
             vocab=HERE/"vocab.gguf" if LOCAL_BOARD else OUT/"vocab.gguf"
             detok=stack.enter_context(subprocess.Popen([binary,vocab,"text-lines"],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL))
-        proc=stack.enter_context(subprocess.Popen(cmd,stdout=subprocess.PIPE))
         pending=b""
-        while chunk:=os.read(proc.stdout.fileno(),65536):
+        for chunk in output_chunks(cmd, getattr(args, "session", None), ids, n):
             lines=(pending+chunk).split(b"\n")
             pending=lines.pop()
             for line in lines:
@@ -130,7 +144,7 @@ def run(args, prompt, n, verify=False, context=None):
         if stream:
             detok.stdin.close()
             if detok.wait(): raise RuntimeError("tokenizer failed")
-        if proc.wait() or not generated: raise RuntimeError("generation failed")
+        if not generated: raise RuntimeError("generation failed")
     if stream:
         tail=decoder.decode(b"",final=True)
         print(tail,flush=True)
@@ -163,6 +177,21 @@ def main():
     if a.prompt=="-" and a.mode in ("chat","complete"):
         a.prompt=sys.stdin.read()
         if not a.prompt: p.error("standard input contains no prompt")
+    with ExitStack() as stack:
+        a.session = None
+        if (a.u55c or a.u55c_sim) and (a.mode == "bench" or (a.mode == "chat" and not a.prompt)):
+            cmd = [OUT / "xrt-runner", a.u55c] if a.u55c else [OUT / "hbm-sim"]
+            cmd.append("--session")
+            if a.mode == "chat":
+                cmd.append("--stream")
+            a.session = stack.enter_context(subprocess.Popen([*cmd, OUT / "weights.bin"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            stack.callback(a.session.stdin.close)
+            if a.session.stdout.readline() != b"READY\n":
+                raise RuntimeError("U55C model upload failed")
+        dispatch(a, p)
+
+def dispatch(a, p):
     if a.mode in ("bench","verify"):
         errors = []
         for length, prompt in (BITNET_CASES if a.bitnet_prompts else CASES).items():
@@ -185,8 +214,8 @@ def main():
         while True:
             try: question=input("You> ")
             except EOFError: break
-            if question=="/exit": break
-            if question=="/clear": history=[]; continue
+            if question in ("/exit","/quit"): break
+            if question in ("/clear","/reset"): history=[]; continue
             if not question.strip(): continue
             turns=history+[("user",question)]
             if a.u55c or a.u55c_sim:

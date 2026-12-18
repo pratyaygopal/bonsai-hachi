@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Export the pinned Bonsai 1.7B checkpoint into the FPGA's striped DDR layout."""
+import argparse
 import hashlib
+import lzma
 import os
 import sys
 from pathlib import Path
@@ -10,7 +12,7 @@ import numpy as np
 root = Path(__file__).resolve().parents[1]
 gguf_src = os.environ.get("BONSAI_GGUF_PY") or next((root / "build").glob("llama.cpp-*/gguf-py"))
 sys.path.insert(0, str(gguf_src))
-from gguf import GGUFReader
+from gguf.gguf_reader import GGUFReader
 
 model = root / "assets/bonsai-1.7b.gguf"
 digest = "6d0ecb3d9055969b5cde332b6fdb60e67ed3599e9f73e56b977731e1467e5c91"
@@ -22,8 +24,10 @@ with model.open("rb") as f:
         raise ValueError("unexpected 1.7B checkpoint")
 reader = GGUFReader(model)
 tensors = {t.name: t for t in reader.tensors}
-out = root / "build/small"
-out.mkdir(exist_ok=True)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output", type=Path, default=root / "build/small")
+out = parser.parse_args().output
+out.mkdir(parents=True, exist_ok=True)
 # Keep the actual tokenizer and chat metadata on the board without a second
 # 490 MB copy of the projection tensors.
 with model.open("rb") as src:
@@ -71,16 +75,15 @@ with (out / "weights.bin.tmp").open("wb") as f:
     constants['HEAD'] = write('head', 'token_embd', True)
     constants['FINAL_NORM'] = write('norm', 'output_norm')
     constants['ROPE'] = mark('rope')
-    # GGUF YaRN, as used by llama.cpp with its default context parameters.
-    def corr(rotations):
-        return 128 * np.log(8192 / (2*np.pi*rotations)) / (2*np.log(1e6))
-    low, high = np.floor(corr(32)), np.ceil(corr(1))
-    i = np.arange(64)
-    ramp = 1 - np.clip((i-low)/(high-low), 0, 1)
-    freq = (1e6**(-i/64)) * (ramp + (1-ramp)*0.25)
-    phase = np.arange(context)[:, None] * freq
-    mag = 1 + 0.1*np.log(4)
-    f.write((np.stack((np.cos(phase), np.sin(phase)), axis=2)*mag).astype('<f4').tobytes())
+    # Use the exact FP32 YaRN values from the validated image. Host libm and
+    # NumPy SIMD dispatch can round some entries to different FP32 values.
+    with lzma.open(root / "artifacts/small/rope-f32le.xz") as src:
+        rope = src.read()
+    if len(rope) != context * 64 * 2 * 4 or hashlib.sha256(rope).hexdigest() != (
+        "8c1f8f542a140d1566e8566394e17936c42f7e3ade7285fe646bd7c12815b59d"
+    ):
+        raise ValueError("unexpected 32K rotary table")
+    f.write(rope)
     names = ['attn_norm','attn_q_norm','attn_k_norm','ffn_norm','attn_q','attn_k',
              'attn_v','attn_output','ffn_gate','ffn_up','ffn_down']
     for layer in range(28):

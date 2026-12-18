@@ -2,7 +2,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
-usage() { echo 'Usage: ./deploy-hft.sh [--tokens N|max | --smoke | --prepare]'; }
+usage() { echo 'Usage: ./deploy-hft.sh [--tokens N|max | --probe | --smoke | --bench | --prepare]'; }
 mode=chat
 limit=128
 case ${1:-} in
@@ -17,7 +17,7 @@ case ${1:-} in
             fi
         fi
         shift ;;
-    --prepare|--smoke) mode=${1#--} ;;
+    --prepare|--probe|--smoke|--bench) mode=${1#--} ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
@@ -42,8 +42,13 @@ fi
 mkdir -p build/u55c build/small
 exec 9>build/u55c/deployment.lock
 flock 9
+if [[ $mode == probe ]]; then
+    "${CXX:-g++}" -std=c++17 -O2 -I"$XILINX_XRT/include" small/u55c/probe.cpp \
+        -L"$XILINX_XRT/lib" -lxrt_coreutil -pthread -o build/u55c/probe
+    exec build/u55c/probe "$bdf" artifacts/u55c/bonsai_hbm.xclbin
+fi
 python=${PYTHON:-python3}
-model_receipt="$PWD/small/u55c/model.sha256"
+./prepare-model.sh
 (
     work=$(mktemp -d "$PWD/build/u55c/prepare.XXXXXXXX")
     trap 'rm -rf -- "$work"' EXIT
@@ -59,18 +64,6 @@ model_receipt="$PWD/small/u55c/model.sha256"
         fi
         PYTHONPATH=$pip_path "$python" -m pip --disable-pip-version-check install --only-binary=:all: "$@"
     }
-    if ! (cd build/small && sha256sum --status -c "$model_receipt" 2>/dev/null); then
-        "$python" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] <= (3, 12) else "Model preparation needs Python 3.10–3.12. Set PYTHON to its executable.")'
-        echo 'Fetching the pinned Bonsai checkpoint and GGUF reader.'
-        ./small/fetch.sh
-        ./fetch.sh llama
-        source sources.env
-        tar xzf assets/llama-cpp.tar.gz -C "$work" "llama.cpp-$LLAMA_REV/gguf-py/gguf"
-        install_local --target "$work/packages" 'numpy==1.26.4' tqdm pyyaml requests
-        echo 'Packing and verifying the 32K model.'
-        BONSAI_GGUF_PY="$work/llama.cpp-$LLAMA_REV/gguf-py" PYTHONPATH="$work/packages" "$python" -S small/pack.py
-    fi
-    (cd build/small && sha256sum -c "$model_receipt")
     if [[ $mode != smoke ]] && ! sha256sum --status -c build/u55c/chat-tokenizer.sha256 2>/dev/null; then
         echo 'Building the chat tokenizer from the pinned llama.cpp source.'
         ./fetch.sh llama
@@ -94,7 +87,9 @@ fi
 
 ./small/u55c/host-build.sh
 echo "Loading Bonsai on $bdf and generating two tokens from ID 16."
-ids=$(BONSAI_XRT_DEVICE="$bdf" build/small/xrt-runner \
+export BONSAI_XRT_DEVICE="$bdf"
+export BONSAI_VERIFY_UPLOAD=1
+ids=$(build/small/xrt-runner \
     artifacts/u55c/bonsai_hbm.xclbin build/small/weights.bin 2 16)
 if [[ $ids != '25 16' ]]; then
     echo "Smoke test failed on $bdf. Expected IDs '25 16', received '$ids'." >&2
@@ -103,6 +98,8 @@ fi
 echo "PASS Bonsai on $bdf generated $ids"
 if [[ $mode == chat ]]; then
     echo "Chat ready. Reply limit: $limit tokens. Type /clear to reset or /exit to quit."
-    export BONSAI_XRT_DEVICE="$bdf"
     exec "$python" small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --tokens "$limit" chat
+elif [[ $mode == bench ]]; then
+    ./small/fetch.sh
+    exec "$python" small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --bitnet-prompts bench
 fi
