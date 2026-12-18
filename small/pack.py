@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 """Export the pinned Bonsai 1.7B checkpoint into the FPGA's striped DDR layout."""
 import hashlib
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 
 root = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(next((root / "build").glob("llama.cpp-*/gguf-py"))))
+gguf_src = os.environ.get("BONSAI_GGUF_PY") or next((root / "build").glob("llama.cpp-*/gguf-py"))
+sys.path.insert(0, str(gguf_src))
 from gguf import GGUFReader
 
 model = root / "assets/bonsai-1.7b.gguf"
 digest = "6d0ecb3d9055969b5cde332b6fdb60e67ed3599e9f73e56b977731e1467e5c91"
 with model.open("rb") as f:
-    if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+    sha = hashlib.sha256()
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        sha.update(chunk)
+    if sha.hexdigest() != digest:
         raise ValueError("unexpected 1.7B checkpoint")
 reader = GGUFReader(model)
 tensors = {t.name: t for t in reader.tensors}

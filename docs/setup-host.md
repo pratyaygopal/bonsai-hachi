@@ -1,6 +1,6 @@
 # Build Bonsai 1.7B on the Linux host
 
-Run these commands on the x86-64 build PC. The working configuration used Ubuntu 24.04, Python 3.12 and AMD 2026.1 tools. Install Vivado with support for `xck26-sfvc784-2LV-c` and the AArch64 Linux cross-toolchain. Python 3.11 or newer is needed for the checkpoint packer's `hashlib.file_digest`.
+Run these commands on the x86-64 build PC. The working configuration used Ubuntu 24.04, Python 3.12 and AMD 2026.1 tools. Install Vivado with support for `xck26-sfvc784-2LV-c` and the AArch64 Linux cross-toolchain.
 
 ```bash
 sudo apt update

@@ -139,8 +139,8 @@ int main(int argc,char **argv) try {
 #else
     bool resident=false;
 #ifdef BONSAI_XRT
-    const char *index=std::getenv("BONSAI_XRT_DEVICE");
-    hbm=std::make_unique<HbmDecoder>(index ? std::stoul(index) : 0,xclbin);
+    const char *device=std::getenv("BONSAI_XRT_DEVICE");
+    hbm=std::make_unique<HbmDecoder>(device ? device : "0",xclbin);
     auto *mem=hbm->state_mapping();
 #else
     auto *mem=(Word*)mmap(nullptr,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);
