@@ -28,6 +28,8 @@ BITNET_CASES = {n: [1502,25] + [13]*(n-8) + [22691,0,128009,72803,25,220] for n 
 def tokens(mode, *args):
     binary = HERE / "tokens-arm" if LOCAL_BOARD else OUT / "tokens"
     model = HERE / "vocab.gguf" if LOCAL_BOARD else MODEL
+    if not LOCAL_BOARD and mode in ("text", "ids") and (OUT / "vocab.gguf").is_file():
+        model = OUT / "vocab.gguf"
     if LOCAL_BOARD and mode.startswith(("oracle","score")):
         model = HERE / "bonsai-1.7b.gguf"
         if not model.is_file():
@@ -185,7 +187,10 @@ def main():
             except EOFError: break
             if question=="/exit": break
             if question=="/clear": history=[]; continue
+            if not question.strip(): continue
             turns=history+[("user",question)]
+            if a.u55c or a.u55c_sim:
+                print("Bonsai> ", end="", flush=True)
             try: answer=run(a,template(turns),a.tokens)
             except ValueError as exc: print(exc,file=sys.stderr); continue
             history=turns+[("assistant",answer)]

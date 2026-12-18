@@ -24,9 +24,11 @@ cd bonsai-hachi
 ./deploy-hft.sh
 ```
 
-The launcher checks the live shell interface UUID on PCIe user function `0000:83:00.1`, prepares the pinned weights, compiles the XRT host, loads the packaged image and checks two generated IDs. A successful run ends with `PASS Bonsai on 0000:83:00.1 generated 25 16`. The script uses the assigned user function directly. Set `BONSAI_HFT_BDF` to select a different compatible card.
+The launcher checks the live shell on PCIe user function `0000:83:00.1`, prepares the pinned weights and tokenizer, compiles the XRT host, and checks for output IDs `25 16`. After the smoke test, type a message at `You>` and read the streamed reply at `Bonsai>`. Chat includes earlier turns as context. Use `/clear` to start over or `/exit` to quit. Set `BONSAI_HFT_BDF` to select a different compatible card.
 
-The first run needs HTTPS, Python 3.10–3.12, curl and about 2 GiB of available disk. The card host needs a C++17 compiler and the XRT development files under `/opt/xilinx/xrt` (override with `XILINX_XRT`). Later runs reuse the checksum-verified weights and header. To finish the download and model preparation before your card slot, run `./deploy-hft.sh --prepare` from the clone.
+Replies default to 128 generated tokens. Run `./deploy-hft.sh --tokens 512` to set a different limit, or `./deploy-hft.sh --tokens max` to use the remaining context. Generation also stops at EOS. Use `./deploy-hft.sh --smoke` for the numeric card check alone.
+
+The first run needs HTTPS, Python 3.10–3.12, curl, a C/C++17 toolchain and about 2 GiB of available disk. The launcher builds the tokenizer once and obtains CMake and Ninja locally if needed. The card host needs the XRT development files under `/opt/xilinx/xrt` (override with `XILINX_XRT`). To finish model and tokenizer preparation before your card slot, run `./deploy-hft.sh --prepare` from the clone.
 
 ## Generate tokens
 
