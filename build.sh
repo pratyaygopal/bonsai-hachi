@@ -5,7 +5,7 @@ source sources.env
 target=${1:-host}
 flags=()
 case $target in
-    host) ;;
+    host|tokenizer) ;;
     kv260|fpga)
         cross=${CROSS_COMPILE:-/tools/Xilinx/2026.1/gnu/aarch64/lin/aarch64-linux/bin/aarch64-linux-gnu-}
         flags=(
@@ -15,11 +15,16 @@ case $target in
             -DGGML_OPENMP=OFF
         )
         ;;
-    *) echo 'Usage: ./build.sh [host|kv260|fpga]' >&2; exit 2 ;;
+    *) echo 'Usage: ./build.sh [host|tokenizer|kv260|fpga]' >&2; exit 2 ;;
 esac
 
 src=build/llama.cpp-$LLAMA_REV
 obj=build/$target
+targets=(llama-completion llama-cli)
+if [[ $target == tokenizer ]]; then
+    obj=build/host
+    targets=(llama)
+fi
 if [[ $target == fpga ]]; then
     digest=$(sha256sum runtime/llama.patch | cut -c1-16)
     src=build/llama-fpga-$LLAMA_REV-$digest
@@ -48,7 +53,10 @@ cmake -S "$src" -B "$obj" -G Ninja \
     -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
     -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_SERVER=ON \
     "${flags[@]}"
-cmake --build "$obj" --target llama-completion llama-cli -j "${BUILD_JOBS:-4}"
+cmake --build "$obj" --target "${targets[@]}" -j "${BUILD_JOBS:-4}"
+if [[ $target == tokenizer ]]; then
+    ./small/host-build.sh tokens
+fi
 if [[ $target == fpga ]]; then
     mkdir -p build/fpga/bin
     cp "$obj"/bin/{llama-completion,llama-cli} build/fpga/bin/
