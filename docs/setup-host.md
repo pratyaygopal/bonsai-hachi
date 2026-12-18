@@ -31,7 +31,7 @@ python small/pack.py
 printf '%s  %s\n' bc2682f0287863809549a18e1e85921da595bf1ad4e396120a15192edac0e671 build/small/weights.bin | sha256sum -c -
 ```
 
-Packing writes `build/small/weights.bin`, `layout.h`, and the standalone tokenizer vocabulary. The packer imports its GGUF reader from the pinned llama.cpp checkout. Use NumPy 1.26.4 to reproduce the precomputed rotary table in the 501,002,240-byte reference image. A different NumPy version can change the checksum. The root `fetch.sh` with no arguments also fetches the separate 27B model.
+Packing writes `build/small/weights.bin`, `layout.h`, and the standalone tokenizer vocabulary. The packer imports its GGUF reader from the pinned llama.cpp checkout. The 501,002,240-byte image includes the fixed FP32 rotary table from the verified 32K build. Every host copies the same little-endian bytes. The root `fetch.sh` with no arguments also fetches the separate 27B model.
 
 ## Simulate, synthesize and package
 

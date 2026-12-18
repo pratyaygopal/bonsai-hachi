@@ -24,6 +24,21 @@ cd bonsai-hachi
 ./deploy-hft.sh
 ```
 
+From an existing checkout under your home directory, you can use the same command sequence as Kyle’s HFT demo. Set `repo` to the directory you cloned. Each script resolves files relative to its own location.
+
+```bash
+repo=~/bonsai-hachi
+git -C "$repo" pull --ff-only
+bash "$repo/prepare-model.sh"
+# When your group has the card:
+bash "$repo/demo.sh" probe
+bash "$repo/demo.sh" chatbot 128
+```
+
+`prepare-model.sh` needs no card. It checks the local model, downloads the pinned checkpoint and matching NumPy wheel as needed, and stages new outputs until all three release digests pass. If an older run printed `weights.bin: FAILED`, running it again after the update repairs the generated files. The 32K FP32 rotary-position table comes from the checksum-verified release image. Earlier packers calculated it with host NumPy math, which can change individual bytes depending on CPU instructions.
+
+`demo.sh probe` loads the image on the live user function, checks the loaded UUID and opens the managed Bonsai kernel and its five distinct memory groups. It works before preparing the model. `demo.sh` alone uploads the model, reads back the uploaded regions and checks output IDs `25 16`. `demo.sh bench` runs the 8- and 32-token benchmarks. Chat and benchmark requests reuse the same loaded kernel and HBM buffers for the session. `demo.sh chatbot` defaults to 32 output tokens per reply, matching Kyle’s command. The single-command launcher retains its 128-token default. [Kyle’s HFT demo](https://github.com/kyleStadler1/fpga_transformer/blob/09d36bc51ed6a0db78fa675fe3d731d209149810/DEMO.md)
+
 The launcher checks the live shell on PCIe user function `0000:83:00.1`, prepares the pinned weights and tokenizer, compiles the XRT host, and checks for output IDs `25 16`. After the smoke test, type a message at `You>` and read the streamed reply at `Bonsai>`. Chat includes earlier turns as context. Use `/clear` to start over or `/exit` to quit. Set `BONSAI_HFT_BDF` to select a different compatible card.
 
 Replies default to 128 generated tokens. Run `./deploy-hft.sh --tokens 512` to set a different limit, or `./deploy-hft.sh --tokens max` to use the remaining context. Generation also stops at EOS. Use `./deploy-hft.sh --smoke` for the numeric card check alone.

@@ -68,8 +68,8 @@ For a fresh host or microSD card, start with the [host setup](../docs/setup-host
 
 Use the repository's pinned llama.cpp source and the Xilinx 2026.1 tools.
 The `host` and `kv260` llama.cpp builds supply the tokenizer and reference
-libraries. Activate the Python environment from the host guide, which pins
-NumPy 1.26.4 to reproduce the rotary tables. The image packer verifies the checkpoint hash, all
+libraries. Activate the Python environment from the host guide. The packer
+uses the verified 32K rotary table bundled with the project. The image packer verifies the checkpoint hash, all
 projection weight codes and scales, and the layout of all 28 layers.
 
 ```sh

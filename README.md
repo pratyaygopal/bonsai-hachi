@@ -23,7 +23,7 @@ cd bonsai-hachi
 ./deploy-hft.sh
 ```
 
-The launcher prepares the model and tokenizer, checks the card, then opens a multi-turn terminal chat. Type a message at `You>`. Replies stream as text and default to 128 tokens each. Use `./deploy-hft.sh --tokens 512` for longer replies, `/clear` to start a new conversation, and `/exit` to leave.
+For Kyle’s staged HFT workflow, run `bash prepare-model.sh`, `bash demo.sh probe`, then `bash demo.sh chatbot 128`. The one-command launcher prepares the model and tokenizer, checks the card, then opens a multi-turn terminal chat. Type a message at `You>`. Replies stream as text and default to 128 tokens each. Use `./deploy-hft.sh --tokens 512` for longer replies, `/clear` to start a new conversation, and `/exit` to leave.
 
 ## Set up Bonsai 1.7B on KV260 from a fresh clone
 

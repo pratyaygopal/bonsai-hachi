@@ -6,6 +6,10 @@
 #include <vector>
 
 #ifdef BONSAI_XRT
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <stdexcept>
 #include <string>
 #include <xrt/xrt_bo.h>
 #include <xrt/xrt_device.h>
@@ -46,12 +50,28 @@ public:
     void load(const Word *image) {
         split_weights(image,banks);
 #ifdef BONSAI_XRT
-        // Embeddings, rotary table and scale vectors are read via the state port.
-        state.sync(XCL_BO_SYNC_BO_TO_DEVICE,layout::LAYERS*sizeof(Word),0);
-        for (unsigned l=0; l<28; ++l)
-            state.sync(XCL_BO_SYNC_BO_TO_DEVICE,layout::ATTN_Q*sizeof(Word),
-                       (layout::LAYERS+l*layout::LAYER_STRIDE)*sizeof(Word));
-        for (auto &bo:buffers) bo.sync(XCL_BO_SYNC_BO_TO_DEVICE);
+        const char *verify_flag = std::getenv("BONSAI_VERIFY_UPLOAD");
+        const bool verify = verify_flag && std::string(verify_flag) == "1";
+        std::vector<unsigned char> expected(verify ? 1024 * 1024 : 0);
+        auto upload = [&](xrt::bo &bo, size_t offset, size_t bytes) {
+            bo.sync(XCL_BO_SYNC_BO_TO_DEVICE, bytes, offset);
+            if (!verify) return;
+            auto *mapped = bo.map<unsigned char *>();
+            for (size_t pos = offset; pos < offset + bytes; pos += expected.size()) {
+                size_t n = std::min(expected.size(), offset + bytes - pos);
+                std::memcpy(expected.data(), mapped + pos, n);
+                bo.sync(XCL_BO_SYNC_BO_FROM_DEVICE, n, pos);
+                if (std::memcmp(expected.data(), mapped + pos, n) != 0)
+                    throw std::runtime_error("HBM readback mismatch at device address " +
+                                             std::to_string(bo.address() + pos));
+            }
+        };
+        upload(state, 0, layout::LAYERS * sizeof(Word));
+        for (unsigned l = 0; l < 28; ++l)
+            upload(state, (layout::LAYERS + l * layout::LAYER_STRIDE) * sizeof(Word),
+                   layout::ATTN_Q * sizeof(Word));
+        for (auto &bo : buffers) upload(bo, 0, BankBytes);
+        if (verify) std::fprintf(stderr, "HBM model upload and readback PASS\n");
 #endif
     }
 
