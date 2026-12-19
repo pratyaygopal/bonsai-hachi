@@ -20,7 +20,7 @@ esac
 
 if [[ ! -f small/u55c/hft_demo.py ]]; then
     # A standalone copy needs the matching Bonsai host, layout and user image.
-    rev=da6b0ee7b4961f6111934e879b8ea20cd539f0c8
+    rev=62548ba21ab26382c554f84b1647032212f4b6cc
     cache=build/hft03-demo
     checkout="$PWD/$cache/$rev"
     mkdir -p "$cache"
