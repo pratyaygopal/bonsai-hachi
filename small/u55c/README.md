@@ -27,17 +27,18 @@ Use a U55C with XRT and the `xilinx_u55c_gen3x16_xdma_3_202210_1` shell. Obtain 
 source /opt/xilinx/xrt/setup.sh
 ```
 
-Follow the checkpoint section of the [host setup](../../docs/setup-host.md) to generate `build/small/layout.h`, `weights.bin` and `vocab.gguf`. The U55C needs the x86 host libraries for tokenization and the llama.cpp reference. The `./build.sh kv260` cross-build is optional for this target. With the packed weights and layout available, the numeric runner needs only XRT and a C++17 compiler.
+Run `bash prepare-model.sh` in the repository root to generate `build/small/layout.h`, `weights.bin` and `vocab.gguf`. The numeric runner needs XRT and a C++17 compiler.
 
 ```bash
 small/u55c/host-build.sh
 build/small/xrt-runner artifacts/u55c/bonsai_hbm.xclbin build/small/weights.bin 2 16
 ```
 
-Prompt ID 16 should produce `25 16`. Device index 0 is the default. Set `BONSAI_XRT_DEVICE` to an XRT index or PCIe user-function address to select another card. The runner also accepts a space-separated prompt on standard input using `--stdin` in place of the prompt IDs. To tokenize text, run chat, and compare the two numeric benchmark prompts with the CPU oracle, build the repository's host utilities.
+Prompt ID 16 should produce `25 16`. Device index 0 is the default. Set `BONSAI_XRT_DEVICE` to an XRT index or PCIe user-function address to select another card. The runner also accepts a space-separated prompt on standard input using `--stdin` in place of the prompt IDs. To tokenize text, run chat, and compare the two numeric benchmark prompts with the CPU oracle, build the host reference with CMake and Ninja.
 
 ```bash
-small/host-build.sh
+bash prepare-model.sh
+./build.sh tokenizer
 small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --tokens 32 chat 'What is 2 + 2?'
 small/demo.py --u55c artifacts/u55c/bonsai_hbm.xclbin --bitnet-prompts bench
 ```
@@ -55,7 +56,8 @@ small/u55c/build.sh
 The C simulator uses the host's bank packing and the U55C kernel. The functional comparison runs the 8- and 32-token benchmark prompts and an arithmetic chat prompt against the pinned llama.cpp.
 
 ```bash
-small/host-build.sh
+bash prepare-model.sh
+./build.sh tokenizer
 small/u55c/host-build.sh sim
 small/demo.py --u55c-sim --bitnet-prompts verify
 ```

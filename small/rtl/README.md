@@ -1,12 +1,12 @@
 # Portable Bonsai 1.7B decoder
 
-The synthesis top is `bonsai_decode`. Compile `schedule/*.v` and `math/*.sv` as one design. The core has one clock (`ap_clk`), an active-low reset (`ap_rst_n`), a 32-bit AXI4-Lite control slave, an interrupt, and four 128-bit AXI4 masters with 64-bit byte addresses. All four masters access the same backing memory. A different platform supplies the clock, reset, control bus and coherent view of that memory. The KV260 shell alone uses Vivado board IP.
+The synthesis top is `bonsai_decode`. Compile `schedule/*.v` and `math/*.sv` as one design. The core has one clock (`ap_clk`), an active-low reset (`ap_rst_n`), a 32-bit AXI4-Lite control slave, an interrupt, and four 128-bit AXI4 masters with 64-bit byte addresses. All four masters access the same backing memory. A different platform supplies the clock, reset, control bus and coherent view of that memory. For the original KV260 shell and deployment instructions, see the [Kria branch](https://github.com/pratyaygopal/bonsai-hachi/tree/feature/portable-rtl).
 
 The Verilog under `schedule/` preserves the controller, projection engines, attention pipeline, cache, and stream FIFOs from the measured 32K build. It is a checked-in derivative of the Vitis 2026.1 schedule. The arithmetic under `math/` implements floating-point operations in synthesizable SystemVerilog. It uses inferred memory, adders, multipliers and pipelined restoring division and square root. The exponential uses base-two range reduction and table interpolation. Clock enables preserve pipeline state under backpressure. Neither the simulation nor the synthesis of the decoder requires HLS, floating-point IP cores, encrypted netlists, or vendor simulation libraries.
 
 ## Simulate on Linux
 
-Follow the [host setup](../../docs/setup-host.md) through checkpoint packing. Install Verilator, Icarus Verilog, GNU Make and a C++ compiler. Run from the repository root with NumPy available to `python3`.
+Run `bash prepare-model.sh` from the repository root to pack the checkpoint. Install Verilator, Icarus Verilog, GNU Make and a C++ compiler. Run from the repository root with NumPy available to `python3`.
 
 ```sh
 sudo apt install verilator iverilog
@@ -20,16 +20,6 @@ For a vendor-independent synthesis check, run Yosys with deferred elaboration so
 ```sh
 yosys -p 'read_verilog -defer -sv small/rtl/math/*.sv small/rtl/schedule/*.v; hierarchy -check -top bonsai_decode; proc; check -assert'
 ```
-
-## Build for the KV260
-
-```sh
-export BONSAI_HW_DIR="$PWD/build/small/hardware-rtl"
-./small/rtl/build.sh
-./small/deploy.sh ubuntu@kria.local
-```
-
-The build repeats simulation, synthesizes and routes the complete KV260 system, checks setup and hold timing, and packages the overlay. Deployment compares the RTL simulation and implementation source hashes and verifies the firmware and timing reports. The main build entry point `./small/build-hw.sh` also compiles the host tokenizer used for PC-driven chat and benchmarks. Runtime register offsets, packed weights and the [chat and benchmark commands](../../docs/setup-runtime.md) are shared with the original build.
 
 ## Integrate another board
 
