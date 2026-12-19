@@ -8,7 +8,7 @@ case ${1:-deploy} in
     --probe)   args=(probe) ;;
     --smoke)   args=(banked demo) ;;
     --bench)   args=(banked bench) ;;
-    --prepare) (( $# == 1 )) || { usage >&2; exit 2; }; ./prepare-model.sh; exec ./small/u55c/chat-assets.sh ;;
+    --prepare) (( $# == 1 )) || { usage >&2; exit 2; }; ./prepare-model.sh banked; exec ./small/u55c/chat-assets.sh ;;
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac

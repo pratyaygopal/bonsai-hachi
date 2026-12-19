@@ -12,6 +12,17 @@ For an existing checkout on `feature/u55c-hbm` or `u55c-demo`, use `git pull --f
 
 If you have only a copy of `demo.sh`, the same commands work. On first use it fetches the pinned Bonsai checkout, including the host and user image, over HTTPS into `build/hft03-demo` beside the script. Model preparation for inference also runs there.
 
+## Launch chat
+
+From the checkout, run these commands when your group has the card.
+
+```bash
+source /opt/xilinx/xrt/setup.sh
+./deploy-hft.sh --tokens 128
+```
+
+The launcher prepares the model and tokenizer on first use. You can run `./deploy-hft.sh --prepare` before your slot to cache the verified four-bank weights and tokenizer without opening the device. Use `/quit` to release the card before running another command.
+
 ## Probe the assigned card
 
 When your group has the card, run:

@@ -1,115 +1,39 @@
-# Ternary Bonsai on Kria KV260 and Alveo U55C
+# Bonsai 1.7B on the Alveo U55C
 
-The **1.7B decoder** runs the complete greedy generation loop on the FPGA
-with the model's full **32,768-position context**. Chat streams output until
-EOS or the context limit. The 185 MHz KV260 averaged **15.61 decode tokens/s
-after 8 prompt tokens** and **13.29 after 32**. BitNet RC7 measured 9.48 and
-8.47 tokens/s on the same numeric benchmarks.
+Run streaming chat from a Guacamole terminal on `hft03`. The branch includes the U55C hardware image. The first launch downloads and verifies the model and tokenizer, then loads the image through XRT. You need x86-64 Python 3.10–3.12, a C++17 compiler, and the lab's XRT installation.
 
-[Build and chat instructions](small/README.md) · [32K board results](results/context32k.md) ·
-[Earlier 256-position build](results/small.md)
+## Start chat on hft03
 
-The default [portable RTL decoder](small/rtl/README.md) builds from Verilog and SystemVerilog. On the KV260 it sustained **15.607 and 13.293 decode tokens/s** on the 8- and 32-token profiles. The core uses 164 DSPs and 87,591 LUTs. [RTL verification and board results](results/rtl.md)
-
-## Alveo U55C
-
-The U55C build runs the 1.7B decoder with four 256-bit projection readers on independent HBM channels. It uses XRT for weight loading and generation. [Hardware image, build and run instructions](small/u55c/README.md)
-
-From the Guacamole terminal on `hft03`, clone the demo branch and prepare the model. Start the probe or chat when your group has the card.
+For a new checkout, start in your home directory.
 
 ```bash
+cd ~
 GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b u55c-demo https://github.com/pratyaygopal/bonsai-hachi.git u55c-demo
-cd u55c-demo
-bash prepare-model.sh
-bash demo.sh probe
-bash demo.sh chatbot 128
+cd ~/u55c-demo
+source /opt/xilinx/xrt/setup.sh
+./deploy-hft.sh --tokens 128
 ```
 
-[HFT demo commands, expected outputs, and benchmark](DEMO.md)
+If you already have the demo in `~/bonsai-hachi` on `feature/u55c-hbm` or `u55c-demo`, update it in place to reuse your downloaded model.
 
-## Set up Bonsai 1.7B on KV260 from a fresh clone
-
-1. [Prepare the Linux host and build the FPGA image](docs/setup-host.md). Fetch the pinned 1.7B checkpoint, run simulation, and synthesize the 185 MHz accelerator.
-2. [Prepare the KV260](docs/setup-kria.md). Boot Ubuntu, connect over SSH, and verify the 2 GiB DDR reservation. A board already configured for BitNet can reuse that reservation.
-3. [Deploy and run chat](docs/setup-runtime.md). Install the verified overlay, run a one-question smoke test, and check generated tokens against llama.cpp.
-
-Repo-local agent skills cover [Kria SSH and direct Ethernet](.agents/skills/ssh-kria/SKILL.md) and [Bonsai build, deployment and verification](.agents/skills/bonsai-kv260/SKILL.md).
-
-## Ternary Bonsai 2.5 27B
-
-This project runs the pinned Prism ML 27B GGUF on the physical KV260 with
-a custom FPGA accelerator. Four projection engines handle Q2_0 matrix
-multiplication, with ARM running the remaining model operations. The PC
-and standalone ARM implementations also remain available as references.
-[Model card](https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF) ·
-[Source and checkpoint lock](sources.env)
-
-The previous native Q2_0 overlay generated
-`Paris.` then EOS, averaging **48.74 seconds per decode step** with weights
-served over the direct Ethernet link. The resident BitNet baseline is
-9.499 tokens/s. The new `bonsai-trit` overlay hardcodes a lossless ternary
-decoder for this checkpoint. Replaying a warm decode's weight requests on
-the KV260 reduced average Ethernet transfer time from **43.74 s to 33.49 s**.
-The new overlay's full-model decode speed is pending. See the
-[packed build and transfer measurements](results/packed.md).
-
-## Run the FPGA demo
-
-If the packed build was staged, exit any active FPGA chat using `/exit`,
-then activate the new firmware from the build PC.
-
-```sh
-ssh -t ubuntu@10.42.0.104 'cd ~/bonsai-kv260 && sudo ./hardware/activate.sh'
+```bash
+cd ~/bonsai-hachi
+git pull --ff-only
+source /opt/xilinx/xrt/setup.sh
+./deploy-hft.sh --tokens 128
 ```
 
-Launch chat from the repository on the build PC with the board connected over direct Ethernet.
+At `You:`, type your question. `--tokens 128` caps each reply at 128 generated tokens. Set a different limit on each launch, or use `--tokens max` for the remaining context. Use `/reset` for a new conversation and `/quit` to release the card.
 
-```sh
-./runtime/weight-stream.py ubuntu@10.42.0.104 chat
-```
+## Prepare, probe, and benchmark
 
-To use the board's microSD as the weight source, connect over SSH.
+| When | Command | Expected result |
+| --- | --- | --- |
+| Before your card slot | `./deploy-hft.sh --prepare` | Prepares the packed model, four HBM weight files, and chat tokenizer without opening the card |
+| At the start of your slot | `bash demo.sh probe` | Reports the five HBM argument groups and `PROBE PASS bonsai_hbm` |
+| To check inference | `./deploy-hft.sh --smoke` | Prints `Numeric smoke PASS` and `Hello demo PASS` |
+| To measure decode speed | `bash demo.sh banked bench` | Checks the outputs and reports mean tokens/s at prompt lengths 8 and 32 |
 
-```sh
-ssh -t ubuntu@10.42.0.104 'cd ~/bonsai-kv260 && ./run.sh fpga chat'
-```
+Run one card command at a time. If XRT reports `Device or resource busy`, exit any chat you still have open with `/quit` and check who has the current card slot.
 
-Use `/exit` to leave chat. Replace `chat` with `bench` for the greedy decode
-benchmark. See the [hardware build, deployment and performance limits](fpga.md)
-and [physical FPGA measurements](results/fpga.md).
-
-## Build and run on the PC
-
-Requires Linux, CMake, Ninja, a C/C++ compiler, `curl`, and roughly 10 GB of disk.
-
-```sh
-./fetch.sh
-./build.sh host
-./run.sh host probe
-BONSAI_MAX_TOKENS=64 ./run.sh host chat
-```
-
-The probe greedily completes `The capital of France is` by one token. The
-reference output is ` Paris`. The chat mode uses the GGUF's embedded template
-and requests responses without a reasoning trace. Use `/exit` or Ctrl-D to exit.
-See [the verified PC results](results/host.md).
-
-## ARM CPU reference on the KV260
-
-From the PC, cross-compile using the Vivado/Vitis 2026.1 AArch64 Linux toolchain,
-or set `CROSS_COMPILE` to a compatible `aarch64-linux-gnu-` prefix. The target is
-ARMv8-A, suitable for the KV260's Cortex-A53 cores.
-
-```sh
-./build.sh kv260
-./deploy.sh ubuntu@BOARD_IP
-ssh -t ubuntu@BOARD_IP 'cd ~/bonsai-kv260 && ./run.sh kv260 probe'
-```
-
-The target needs roughly 8 GB free beyond its existing files, `rsync`, and a
-working systemd user session with the cgroup v2 memory controller. Deployment
-verifies both uploaded files. The probe limits memory to 1,050 MiB with no swap,
-disables warm-up, and uses a small prompt and context. It can take minutes on
-microSD. `./run.sh kv260 chat` offers the same terminal interface, but every
-decode step may revisit gigabytes of storage. The PC is the interactive
-reference for this model.
+[Full HFT runbook](DEMO.md) · [U55C build and simulation](small/u55c/README.md) · [Hardware image and results](results/u55c.md)

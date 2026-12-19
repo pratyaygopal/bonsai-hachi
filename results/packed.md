@@ -29,7 +29,7 @@ endpoints. It uses 23,434 LUTs, 26,452 registers, 80 BRAM tiles and 76 DSPs.
 The deployable bitstream SHA-256 is
 `730527edafb1022f308f345bd044b00f4981f081f0368c82e7df79ecfd1c13dc`.
 
-To reproduce the kernel co-simulation after packing the weights:
+To reproduce the kernel co-simulation, use the original Kria checkout and pack the weights there. [Kria sources and setup](https://github.com/pratyaygopal/bonsai-hachi/tree/5eb3055)
 
 ```sh
 mkdir -p build/packed-cosim
