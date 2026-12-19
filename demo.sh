@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+original_args=("$@")
 usage() { echo 'Usage: bash demo.sh [banked] [probe|demo|bench|chatbot [max-output-tokens]]'; }
 banked=false
 if [[ ${1:-} == banked ]]; then banked=true; shift; fi
@@ -16,6 +17,32 @@ case $mode in
     --help|-h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
 esac
+
+if [[ ! -f small/u55c/hft_demo.py ]]; then
+    # A standalone copy needs the matching Bonsai host, layout and user image.
+    rev=da6b0ee7b4961f6111934e879b8ea20cd539f0c8
+    cache=build/hft03-demo
+    checkout="$PWD/$cache/$rev"
+    mkdir -p "$cache"
+    (
+        flock 9
+        if [[ ! -d $checkout ]]; then
+            tmp=$(mktemp -d "$cache/checkout.XXXXXXXX")
+            trap 'rm -rf -- "$tmp"' EXIT
+            git -C "$tmp" init -q
+            git -C "$tmp" fetch -q --depth 1 https://github.com/pratyaygopal/bonsai-hachi.git "$rev"
+            GIT_LFS_SKIP_SMUDGE=1 git -C "$tmp" checkout -q --detach "$rev"
+            mv -- "$tmp" "$checkout"
+        fi
+    ) 9>"$cache/checkout.lock"
+    if [[ -n ${BONSAI_MODEL:-} || -f build/small/weights.bin ]]; then
+        export BONSAI_MODEL="$(realpath -m -- "${BONSAI_MODEL:-build/small/weights.bin}")"
+    fi
+    if [[ $mode != probe && $mode != chatbot && $banked == false ]]; then
+        bash "$checkout/prepare-model.sh"
+    fi
+    exec bash "$checkout/demo.sh" "${original_args[@]}"
+fi
 
 bdf=${BONSAI_HFT_BDF:-0000:83:00.1}
 export XILINX_XRT=${XILINX_XRT:-/opt/xilinx/xrt}
