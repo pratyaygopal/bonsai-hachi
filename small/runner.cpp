@@ -91,11 +91,16 @@ static void run(Word *mem,unsigned start,unsigned prompt,unsigned n,bool stream=
 #endif
     if(stream) emit_available(mem,n,sent);
 }
-static void generate(Word *mem,const std::vector<unsigned> &ids,unsigned gen,bool stream) {
+static void generate(Word *mem,const std::vector<unsigned> &ids,unsigned gen,bool stream,bool report_timing=false,
+                     std::vector<unsigned> *cached_prefix=nullptr) {
     unsigned prompt=ids.size();
     auto begin=Clock::now();
     unsigned first=0;
-    for(unsigned start=0;start<prompt;) {
+    unsigned processed=0;
+    // Only completed positions have KV. Process at least the final prompt ID to get logits.
+    while(cached_prefix && processed<cached_prefix->size() && processed+1<prompt &&
+          ids[processed]==(*cached_prefix)[processed]) ++processed;
+    for(unsigned start=processed;start<prompt;) {
         unsigned chunk=std::min({128u,prompt-start,std::max(1u,32768u/(start+1))});
         for(unsigned i=0;i<chunk;i++) store_uint(mem,layout::MAIL+i,ids[start+i]);
         run(mem,start,chunk,1,stream && start+chunk==prompt);
@@ -131,7 +136,12 @@ static void generate(Word *mem,const std::vector<unsigned> &ids,unsigned gen,boo
     unsigned count=output.size()-1;
     double pre=std::chrono::duration<double>(split-begin).count();
     double dec=std::chrono::duration<double>(end-split).count();
-    if(!stream) fprintf(stderr,"prompt=%u prefill_s=%.6f decode_steps=%u decode_s=%.6f decode_tok_s=%.4f\n",
+    if(cached_prefix) {
+        *cached_prefix=ids;
+        cached_prefix->insert(cached_prefix->end(),output.begin(),output.end()-1);
+    }
+    if(report_timing) printf("TIMING %.9f %.9f\n",pre,dec);
+    else if(!stream) fprintf(stderr,"prompt=%u prefill_s=%.6f decode_steps=%u decode_s=%.6f decode_tok_s=%.4f\n",
             prompt,pre,count,dec,count/dec);
 }
 int main(int argc,char **argv) try {
@@ -140,7 +150,8 @@ int main(int argc,char **argv) try {
     const char *xclbin=argv[1];
     --argc; ++argv;
 #endif
-    bool session=argc>1 && std::string(argv[1])=="--session";
+    bool report_timing=argc>1 && std::string(argv[1])=="--session-stats";
+    bool session=report_timing || (argc>1 && std::string(argv[1])=="--session");
     if(session) {--argc;++argv;}
     bool stream=argc>1 && std::string(argv[1])=="--stream";
     if(stream) {--argc;++argv;}
@@ -261,8 +272,12 @@ int main(int argc,char **argv) try {
     return 0;
 #endif
     if (session) {
+        std::vector<unsigned> cached_prefix;
         puts("READY"); fflush(stdout);
         for (std::string line; std::getline(std::cin,line);) {
+            if(report_timing && line=="RESET") {
+                cached_prefix.clear(); puts("CLEARED"); fflush(stdout); continue;
+            }
             std::istringstream request(line);
             unsigned limit, id;
             check(bool(request >> limit) && limit >= 1 && limit <= Context, "invalid output limit");
@@ -273,11 +288,18 @@ int main(int argc,char **argv) try {
                 ids.push_back(id);
             }
             check(request.eof() && !ids.empty() && limit - 1 <= Context - ids.size(), "invalid request");
-            generate(mem,ids,limit,stream);
+            generate(mem,ids,limit,stream,report_timing,report_timing && stream ? &cached_prefix : nullptr);
             puts("DONE"); fflush(stdout);
         }
     } else {
         generate(mem,ids,gen,stream);
     }
     return 0;
-} catch(const std::exception &e) {fprintf(stderr,"%s\n",e.what());return 1;}
+} catch(const std::exception &e) {
+#ifdef BONSAI_XRT
+    report_bonsai_xrt_error(e);
+#else
+    fprintf(stderr,"%s\n",e.what());
+#endif
+    return 1;
+}

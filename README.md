@@ -15,15 +15,17 @@ The default [portable RTL decoder](small/rtl/README.md) builds from Verilog and 
 
 The U55C build runs the 1.7B decoder with four 256-bit projection readers on independent HBM channels. It uses XRT for weight loading and generation. [Hardware image, build and run instructions](small/u55c/README.md)
 
-When your group has the U55C on `hft03`, open its Guacamole terminal and run:
+From the Guacamole terminal on `hft03`, clone the demo branch and prepare the model. Start the probe or chat when your group has the card.
 
 ```bash
-GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b feature/u55c-hbm https://github.com/pratyaygopal/bonsai-hachi.git
-cd bonsai-hachi
-./deploy-hft.sh
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 -b u55c-demo https://github.com/pratyaygopal/bonsai-hachi.git u55c-demo
+cd u55c-demo
+bash prepare-model.sh
+bash demo.sh probe
+bash demo.sh chatbot 128
 ```
 
-For Kyle’s staged HFT workflow, run `bash prepare-model.sh`, `bash demo.sh probe`, then `bash demo.sh chatbot 128`. The one-command launcher prepares the model and tokenizer, checks the card, then opens a multi-turn terminal chat. Type a message at `You>`. Replies stream as text and default to 128 tokens each. Use `./deploy-hft.sh --tokens 512` for longer replies, `/clear` to start a new conversation, and `/exit` to leave.
+[HFT demo commands, expected outputs, and benchmark](DEMO.md)
 
 ## Set up Bonsai 1.7B on KV260 from a fresh clone
 
