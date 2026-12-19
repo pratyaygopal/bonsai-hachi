@@ -10,6 +10,8 @@ cd u55c-demo
 
 For an existing checkout on `feature/u55c-hbm` or `u55c-demo`, use `git pull --ff-only` in that checkout. The scripts also accept invocation by path from your home directory.
 
+If you have only a copy of `demo.sh`, the same commands work. On first use it fetches the pinned Bonsai checkout, including the host and user image, over HTTPS into `build/hft03-demo` beside the script. Model preparation for inference also runs there.
+
 ## Probe the assigned card
 
 When your group has the card, run:
