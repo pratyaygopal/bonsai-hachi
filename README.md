@@ -36,4 +36,31 @@ At `You:`, type your question. `--tokens 128` caps each reply at 128 generated t
 
 Run one card command at a time. If XRT reports `Device or resource busy`, exit any chat you still have open with `/quit` and check who has the current card slot.
 
+## Compare Bonsai and BitNet
+
+From your Bonsai checkout on `hft03`, run either model during your card slot. Both scripts use the same scenarios and CSV columns.
+
+```bash
+source /opt/xilinx/xrt/setup.sh
+./bench-bonsai.sh
+./bench-bitnet.sh
+```
+
+For one side-by-side report, run `./compare-hft.py` instead. It runs the two banked demos sequentially on the same U55C. The BitNet benchmark fetches Kyle’s pinned BitNet checkout into `build/bitnet-demo/`. Both launchers prepare and cache their own weights. If you already have Kyle’s demo and model, add `--bitnet-dir /path/to/bitnet-checkout` to reuse them.
+
+| Suite | Workload | Measurements |
+| --- | --- | --- |
+| `numeric` | Identical 8- and 32-token ID sequences. Each model checks its own nine output IDs over two trials. | Mean tokens/s for the eight continuation tokens |
+| `chat` | Short arithmetic, lookup in a 40-item prompt, a longer explanation, and a follow-up with retained history | Generated tokens, time to first token, and continuation tokens/s per reply |
+
+By default both suites run, with two chat trials per scenario and a 32-token reply cap. The chat prompts are identical text. Each model uses its own tokenizer and can stop early at EOS. Context resets between independent chats. The follow-up inherits the explanation from the same trial.
+
+```bash
+./bench-bonsai.sh --suite numeric
+./bench-bitnet.sh --suite chat --tokens 64 --chat-repeats 3
+./compare-hft.py --suite chat --tokens 64 --chat-repeats 3
+```
+
+The terminal shows a side-by-side summary. Each run writes `measurements.csv` with the hostname and checkout revisions, plus individual demo logs in a new directory under `build/hft-comparison/`. Use `--output-dir ~/benchmarks` to choose another parent. Timings exclude setup and model upload. A one-token reply has no continuation rate and contributes only to the first-token average.
+
 [Full HFT runbook](DEMO.md) · [U55C build and simulation](small/u55c/README.md) · [Hardware image and results](results/u55c.md)
