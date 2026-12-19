@@ -2,18 +2,18 @@
 #pragma once
 #include "pack.h"
 #include <array>
+#include <cstdlib>
+#include <fstream>
+#include <string>
+#include <stdexcept>
 #include <cstring>
 #include <vector>
 
 #ifdef BONSAI_XRT
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
-#include <stdexcept>
-#include <string>
 #include <xrt/xrt_bo.h>
-#include <xrt/xrt_device.h>
-#include <xrt/xrt_kernel.h>
+#include "kernel.h"
 #endif
 
 class HbmDecoder {
@@ -30,7 +30,7 @@ class HbmDecoder {
 public:
 #ifdef BONSAI_XRT
     HbmDecoder(const std::string &device_id, const char *xclbin)
-        : device(device_id), kernel(device,device.load_xclbin(xclbin),"bonsai_hbm"),
+        : device(device_id), kernel(open_bonsai_kernel(device,xclbin)),
           state(device,(size_t(CountWord)+1)*sizeof(Word),kernel.group_id(0)) {
         for (unsigned p=0; p<4; ++p) {
             buffers[p]=xrt::bo(device,BankBytes,kernel.group_id(p+1));
@@ -48,7 +48,17 @@ public:
     }
 #endif
     void load(const Word *image) {
-        split_weights(image,banks);
+        if (const char *dir=std::getenv("BONSAI_BANK_DIR")) {
+            for (unsigned p=0; p<banks.size(); ++p) {
+                auto path=std::string(dir)+"/weights"+std::to_string(p)+".bin";
+                std::ifstream in(path, std::ios::binary);
+                if (!in.read(reinterpret_cast<char *>(banks[p]), BankBytes) ||
+                    in.peek() != std::ifstream::traits_type::eof())
+                    throw std::runtime_error("invalid bank image: "+path);
+            }
+        } else {
+            split_weights(image,banks);
+        }
 #ifdef BONSAI_XRT
         const char *verify_flag = std::getenv("BONSAI_VERIFY_UPLOAD");
         const bool verify = verify_flag && std::string(verify_flag) == "1";
